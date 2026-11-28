@@ -202,6 +202,12 @@ def panel(request: Request):
     for orden_id, act_id, act, pr in c.fetchall():
         omitidas_por_orden.setdefault(orden_id, []).append({"id": act_id, "nombre": act, "proceso": pr})
 
+    # Pedidos de material al almacén y productos con receta (para el botón «Pedir materiales»)
+    from routers.pedidos import resumen_pedidos
+    pedidos = resumen_pedidos(c)
+    c.execute("SELECT DISTINCT m.nombre FROM recetas_lineas l JOIN maquinas m ON m.id = l.maquina_id")
+    con_receta = {r[0] for r in c.fetchall()}
+
     ordenes = []
 
     for o in ordenes_sql:
@@ -257,6 +263,8 @@ def panel(request: Request):
             "cerrado_en": o[4],
             "nota": o[5] or "",
             "omitidas": omitidas_por_orden.get(oid, []),
+            "pedido": pedidos.get(oid),
+            "con_receta": o[1] in con_receta,
             "procesos": [
                 {"nombre": k, "actividades": v}
                 for k, v in procesos.items()
@@ -480,6 +488,8 @@ def registro(data: dict):
 
     from database import recalcular_porcentaje_orden
     porcentaje = recalcular_porcentaje_orden(c, data["orden_id"])
+    from routers.pedidos import descontar_consumos_seguro
+    descontar_consumos_seguro(c, data["orden_id"])
 
     conn.commit()
     conn.close()

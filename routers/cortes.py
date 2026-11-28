@@ -193,6 +193,9 @@ def aplicar_avance(cursor, orden_id: int, actividad_id: int, delta: int):
     # No se cierra sola: con un producto a medio configurar (o unidades por pieza distintas
     # a las de la orden) llegaba al 100 % y se cerraba en plena producción. Se cierra en Producción.
     cursor.execute("UPDATE ordenes SET porcentaje = %s WHERE id = %s", (porcentaje, orden_id))
+    # Descuenta del inventario los materiales de la receta para lo registrado (o lo devuelve si se borró)
+    from routers.pedidos import descontar_consumos_seguro
+    descontar_consumos_seguro(cursor, orden_id)
 
 
 def minutos_usados(cursor, operario_id: int, dia: date, corte_id: int) -> int:

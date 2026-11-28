@@ -24,6 +24,7 @@
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "inventario" %}
         {{ item("/inventario", "Materiales", none) }}
+        {{ item("/inventario/pedidos", "Pedidos", ["/inventario/pedidos"]) }}
         {{ item("/inventario/fundicion", "Fundición y mecanizado", none) }}
         {{ item("/inventario/movimientos", "Movimientos", none) }}
         {{ item("/inventario/herramientas", "Herramientas", none) }}

@@ -352,6 +352,10 @@ def guardar_registro_android(data: dict, operario_id: int):
         WHERE id=%s
     """,(porcentaje, porcentaje, orden_id))
 
+    # Descuenta del inventario los materiales de la receta para esta actividad
+    from routers.pedidos import descontar_consumos_seguro
+    descontar_consumos_seguro(c, orden_id)
+
     conn.commit()
     conn.close()
 

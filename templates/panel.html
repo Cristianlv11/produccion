@@ -84,6 +84,14 @@
   });
 })();
 
+async function pedirMateriales(orden, boton) {
+  if (!confirm('¿Pedir al almacén los materiales de la orden ' + orden + '? Se calculan con la receta del producto.')) return;
+  boton.disabled = true;
+  const csrf = document.querySelector('input[name=csrf_token]')?.value || '';
+  const r = await fetch('/inventario/pedidos/crear', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf}, body: JSON.stringify({orden_id: orden})});
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) location.href = '/inventario/pedidos/' + j.id; else { alert(j.detail || 'No se pudo crear el pedido'); boton.disabled = false; }
+}
 async function cambiarActividad(orden, actividad, accion, boton) {
   if (accion === 'quitar' && !confirm('¿Quitar esta actividad de la orden? Queda como «no aplica» y se puede volver a incluir.')) return;
   boton.disabled = true;
@@ -136,6 +144,13 @@ async function cambiarActividad(orden, actividad, accion, boton) {
     <div style="margin-top:15px; display:flex; gap:10px;">
         {% if o.estado != "CERRADA" %}
         <a href="/cerrar/{{o.id}}" class="btn btn-success" style="padding:4px 10px; font-size:0.8rem;">✅ Cerrar</a>
+        {% endif %}
+
+        {% if o.pedido %}
+        <a href="/inventario/pedidos/{{ o.pedido.id }}" class="btn" style="padding:4px 10px; font-size:0.8rem; border:1px solid var(--border-color);">
+            📦 Materiales: {% if o.pedido.completas >= o.pedido.lineas %}entregados ✓{% else %}{{ o.pedido.completas }}/{{ o.pedido.lineas }} entregados{% endif %}</a>
+        {% elif o.estado != "CERRADA" and o.con_receta %}
+        <button type="button" class="btn" style="padding:4px 10px; font-size:0.8rem; border:1px solid var(--border-color);" onclick="pedirMateriales({{ o.id }}, this)">📦 Pedir materiales al almacén</button>
         {% endif %}
 
         {% if o.estado == "CERRADA" %}

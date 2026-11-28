@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>📋 Pedidos de producción</h1>
+      <p class="inv-sub">Lo que producción necesita para cada orden, según la receta. Toque un pedido para alistarlo y entregarlo.</p>
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <div class="inv-chips" style="margin-bottom:14px">
+    <a class="{{ 'activo' if ver == 'pendientes' else '' }}" href="?ver=pendientes">Por entregar</a>
+    <a class="{{ 'activo' if ver == 'entregados' else '' }}" href="?ver=entregados">Entregados</a>
+  </div>
+
+  {% if not pedidos %}
+  <div class="vacio">{{ '✓ No hay pedidos pendientes.' if ver == 'pendientes' else 'Todavía no hay pedidos entregados.' }}</div>
+  {% endif %}
+
+  <div class="inv-lista">
+    {% for p in pedidos %}
+    <a class="inv-mat pedido {{ p.estado }}" href="/inventario/pedidos/{{ p.id }}">
+      <div class="inv-mat-top"><span class="cod">Orden {{ p.orden }}</span><span>{{ p.fecha }}{% if p.por %} · {{ p.por }}{% endif %}</span></div>
+      <div class="inv-mat-nombre">{{ p.producto }} × {{ p.cantidad }}{% if p.nota %} <small>· {{ p.nota }}</small>{% endif %}</div>
+      <div class="barra"><div style="width: {{ (100 * p.completas / p.lineas) if p.lineas else 0 }}%"></div></div>
+      <div class="avisos">
+        <span class="chip {{ 'verde' if p.estado == 'entregado' else ('azul' if p.estado == 'parcial' else 'gris') }}">
+          {{ {'entregado': '✓ Entregado', 'parcial': 'Entregado en parte', 'pendiente': 'Por alistar'}[p.estado] }} · {{ p.completas }}/{{ p.lineas }}</span>
+        {% if p.sin_stock %}<span class="chip rojo">{{ p.sin_stock }} sin stock suficiente</span>{% endif %}
+        {% if p.sin_material %}<span class="chip ambar">⚠ {{ p.sin_material }} sin enlazar</span>{% endif %}
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+
+  {% if sin_pedido and ver == 'pendientes' %}
+  <h2 class="titulo2">Órdenes abiertas sin pedido</h2>
+  <p class="inv-sub">Si producción no lo pidió todavía, puede crearlo desde aquí.</p>
+  <div class="inv-lista">
+    {% for o in sin_pedido %}
+    <div class="inv-mat">
+      <div class="inv-mat-top"><span class="cod">Orden {{ o.id }}</span></div>
+      <div class="inv-mat-nombre">{{ o.producto }} × {{ o.cantidad }}{% if o.nota %} <small>· {{ o.nota }}</small>{% endif %}</div>
+      <button class="inv-btn suave btnCrear" data-orden="{{ o.id }}">📋 Crear pedido con la receta</button>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+<style>
+  .inv-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .inv-chips a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 999px; border: 1px solid var(--inv-borde);
+                 background: #fff; font-weight: 700; color: inherit; text-decoration: none; }
+  .inv-chips a.activo { background: var(--inv-verde); color: #fff; border-color: var(--inv-verde); }
+  .pedido { text-decoration: none; color: inherit; }
+  .pedido:hover { border-color: var(--inv-verde); }
+  .pedido.entregado { background: #f6fbf4; }
+  .barra { height: 10px; background: #eef2ea; border-radius: 99px; overflow: hidden; }
+  .barra div { height: 100%; background: var(--inv-verde); }
+  .avisos { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: .8rem; }
+  .chip.verde { background: #dcfce7; color: #166534; } .chip.ambar { background: #fef3c7; color: #92400e; }
+  .chip.azul { background: #e0e7ff; color: #3730a3; } .chip.gris { background: #f1f5f9; color: #334155; }
+  .chip.rojo { background: #fee2e2; color: #991b1b; }
+  .vacio { background: #fff; border: 1px dashed var(--inv-borde); border-radius: 16px; padding: 22px; text-align: center; color: var(--inv-gris); }
+  .titulo2 { font-size: 1.15rem; margin: 26px 0 2px; }
+</style>
+<script>
+  document.querySelectorAll('.btnCrear').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const r = await invPost('/inventario/pedidos/crear', { orden_id: b.dataset.orden });
+    if (r.ok) location.href = '/inventario/pedidos/' + r.datos.id; else { alert(r.error); b.disabled = false; }
+  });
+</script>
+{% endblock %}

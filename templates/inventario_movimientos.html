@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-{% set iconos = {"entrada": "＋", "entrega": "−", "ajuste": "🔢"} %}
+{% set iconos = {"entrada": "＋", "entrega": "−", "ajuste": "🔢", "consumo": "⚙️"} %}
 <div class="inv">
   <div class="inv-cabeza">
     <div>
@@ -64,6 +64,7 @@
   .inv-mov-cant { text-align: center; border-radius: 12px; padding: 8px 4px; background: var(--inv-verde-claro); color: var(--inv-verde); }
   .inv-mov.entrega .inv-mov-cant { background: var(--inv-sale-claro); color: var(--inv-sale); }
   .inv-mov.ajuste .inv-mov-cant { background: #f1f5f9; color: #334155; }
+  .inv-mov.consumo .inv-mov-cant { background: #e0e7ff; color: #3730a3; }
   .inv-mov-cant b { display: block; font-size: 1.45rem; line-height: 1.1; }
   .inv-mov-cant small { font-weight: 700; }
   .inv-mov-mat { font-weight: 800; color: var(--inv-texto); text-decoration: none; display: block; }

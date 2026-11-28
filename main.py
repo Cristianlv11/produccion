@@ -204,6 +204,8 @@ app.include_router(tickets_router)
 app.include_router(inventario_router)
 from routers.recetas import router as recetas_router
 app.include_router(recetas_router)
+from routers.pedidos import router as pedidos_router
+app.include_router(pedidos_router)
 app.include_router(excel_ops_router)
 app.include_router(auth_views_router)
 
@@ -373,6 +375,8 @@ def startup():
     asegurar_schema_inventario(c)
     from routers.recetas import asegurar_schema_recetas
     asegurar_schema_recetas(c)
+    from routers.pedidos import asegurar_schema_pedidos
+    asegurar_schema_pedidos(c)
 
     c.execute("""
     CREATE TABLE IF NOT EXISTS tickets(

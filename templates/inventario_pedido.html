@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <a class="volver" href="/inventario/pedidos">&larr; Pedidos</a>
+      <h1>📋 Orden {{ p.orden }} · {{ p.producto }} × {{ p.cantidad }}</h1>
+      <p class="inv-sub">Pedido del {{ p.fecha }}{% if p.por %} por {{ p.por }}{% endif %}{% if p.nota %} · {{ p.nota }}{% endif %}.
+        Escriba cuánto entrega de cada material (ya viene lo que falta) y toque «Entregar».</p>
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <div class="inv-resumen">
+    <div class="inv-dato"><small>Materiales</small><b>{{ lineas|length }}</b></div>
+    <div class="inv-dato"><small>Ya entregados completos</small><b>{{ completas }}</b></div>
+    <div class="inv-dato {{ 'aviso' if lineas|length - completas else '' }}"><small>Faltan</small><b>{{ lineas|length - completas }}</b></div>
+  </div>
+
+  <div class="lineas">
+    {% for l in lineas %}
+    <div class="lin {{ 'lista' if l.falta == 0 else '' }} {{ 'sinmat' if not l.material_id else '' }}" data-id="{{ l.id }}">
+      <div class="lin-info">
+        <b>{% if not l.material_id %}⚠ {% endif %}{{ l.nombre }}</b>
+        {% if l.material_id %}
+        <small>{{ l.codigo }}{% if l.ubicacion %} · 📍 {{ l.ubicacion }}{% endif %} · hay <b class="{{ 'rojo' if l.stock < l.falta else '' }}">{{ fmt(l.stock) }}</b> {{ l.unidad }}</small>
+        <small>Pide {{ fmt(l.requerido) }} · entregado {{ fmt(l.entregado) }}{% if l.consumido %} · producción ya gastó {{ fmt(l.consumido) }}{% endif %}</small>
+        {% else %}
+        <small>Pide {{ fmt(l.requerido) }} · falta enlazarlo en la <a href="/inventario/recetas/{{ p.maquina_id }}">receta</a> para poder entregarlo</small>
+        {% endif %}
+      </div>
+      <div class="lin-entrega">
+        {% if l.falta == 0 %}<span class="ok">✓ Completo</span>
+        {% elif l.material_id %}
+        <label><span>Entrega</span><input class="cant" inputmode="decimal" value="{{ l.sugerido_txt }}" data-falta="{{ l.falta }}" placeholder="0"></label>
+        <small>{{ l.unidad }}</small>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="acciones">
+    {% if lineas|selectattr('material_id', 'none')|list %}
+    <button class="inv-btn suave" id="btnActualizar">🔄 Traer lo que ya se enlazó en la receta</button>
+    {% endif %}
+    {% if completas < lineas|length %}
+    <button class="inv-btn primario grande" id="btnEntregar">✔ Entregar</button>
+    {% endif %}
+  </div>
+  <div class="error" id="error"></div>
+</div>
+<style>
+  .lineas { background: #fff; border: 1px solid var(--inv-borde); border-radius: 16px; padding: 0 14px; }
+  .lin { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid #eef2ea; }
+  .lin:first-child { border-top: 0; }
+  .lin.lista { opacity: .6; }
+  .lin.sinmat .lin-info > b { color: #92400e; }
+  .lin-info { display: grid; gap: 2px; } .lin-info small { color: var(--inv-gris); }
+  .lin-info .rojo { color: var(--inv-rojo); }
+  .lin-entrega { display: flex; align-items: center; gap: 6px; }
+  .lin-entrega label { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--inv-gris); }
+  .lin-entrega input { width: 90px; min-height: 48px; font-size: 1.2rem; font-weight: 800; text-align: right; border: 2px solid var(--inv-borde); border-radius: 12px; padding: 0 10px; }
+  .lin-entrega .ok { color: var(--inv-verde); font-weight: 800; }
+  .acciones { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin: 16px 0 90px; }
+  .acciones .grande { min-width: 200px; font-size: 1.1rem; }
+  .error { color: var(--inv-rojo); font-weight: 700; text-align: right; }
+  @media (max-width: 760px) { .lin-entrega label span { display: none; } .acciones .inv-btn { flex: 1; } }
+</style>
+<script>
+(function () {
+  const btn = document.getElementById('btnEntregar');
+  async function enviar(forzar) {
+    const items = [...document.querySelectorAll('.lin .cant')].filter(i => i.value.trim() && parseFloat(i.value.replace(',', '.')) > 0)
+      .map(i => ({ linea_id: i.closest('.lin').dataset.id, cantidad: i.value.trim() }));
+    if (!items.length) { document.getElementById('error').textContent = 'Escriba cuánto entrega de al menos un material'; return; }
+    btn.disabled = true;
+    const r = await invPost('/inventario/pedidos/{{ p.id }}/entregar', { items, forzar });
+    if (r.ok) return location.reload();
+    btn.disabled = false;
+    if (r.estado === 409 && confirm(r.error)) return enviar(true);
+    document.getElementById('error').textContent = r.error;
+  }
+  if (btn) btn.onclick = () => enviar(false);
+  const act = document.getElementById('btnActualizar');
+  if (act) act.onclick = async () => { const r = await invPost('/inventario/pedidos/{{ p.id }}/actualizar', {}); if (r.ok) location.reload(); else alert(r.error); };
+})();
+</script>
+{% endblock %}

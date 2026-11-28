@@ -69,6 +69,7 @@ TIPOS_MOV = {
     "entrada": "Entrada",
     "entrega": "Entrega",
     "ajuste": "Ajuste de conteo",
+    "consumo": "Consumo en producción",
 }
 
 ESTADOS_PIEZA = [
@@ -366,7 +367,7 @@ async def registrar_movimiento(request: Request):
     _permitido(request)
     datos = await request.json()
     tipo = datos.get("tipo")
-    if tipo not in TIPOS_MOV:
+    if tipo not in ("entrada", "entrega", "ajuste"):  # el consumo lo calcula el sistema con las recetas
         raise HTTPException(status_code=400, detail="Tipo de movimiento no válido")
     material_id = int(datos.get("material_id") or 0)
     fecha = _fecha(datos.get("fecha"))
