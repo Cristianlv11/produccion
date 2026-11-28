@@ -23,6 +23,8 @@ def asegurar_schema_usuarios():
     c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS debe_cambiar_password BOOLEAN DEFAULT FALSE")
     c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS telefono TEXT")
     c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS activo BOOLEAN DEFAULT TRUE")
+    # Correo para los avisos (pedidos de materiales, solicitudes de compra, llegadas)
+    c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS correo TEXT")
     conn.commit()
     conn.close()
 
@@ -336,7 +338,7 @@ def editar_usuario_form(request: Request, user_id: int):
     conn = db()
     c = conn.cursor()
     
-    c.execute("SELECT id, username, role, operario_id, telefono FROM users WHERE id = %s", (user_id,))
+    c.execute("SELECT id, username, role, operario_id, telefono, correo FROM users WHERE id = %s", (user_id,))
     usuario = c.fetchone()
     
     c.execute("SELECT id, nombre FROM operarios ORDER BY nombre")
@@ -360,13 +362,17 @@ def editar_usuario_post(
     user_id: int,
     role: str = Form(...),
     operario_id: str = Form(""),
-    telefono: str = Form("")
+    telefono: str = Form(""),
+    correo: str = Form("")
 ):
     if not require_admin(request):
         return RedirectResponse("/admin", 303)
 
     asegurar_schema_usuarios()
 
+    correo = correo.strip().lower()
+    if correo and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", correo):
+        return volver("El correo no es válido")
     if role not in ROLES_VALIDOS:
         return volver("Rol no válido")
     operario_id_valor = int(operario_id) if operario_id.isdigit() else None
@@ -382,10 +388,11 @@ def editar_usuario_post(
         UPDATE users
         SET role = %s,
             operario_id = %s,
-            telefono = %s
+            telefono = %s,
+            correo = %s
         WHERE id = %s
         """,
-        (role, operario_id_valor, telefono.strip(), user_id)
+        (role, operario_id_valor, telefono.strip(), correo or None, user_id)
     )
     conn.commit()
     conn.close()

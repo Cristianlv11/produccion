@@ -46,15 +46,51 @@ def notificar_ticket_asignado(telefono: str, consecutivo: str, titulo: str):
 URL_APP = os.getenv("APP_URL", "https://web-production-4c68d.up.railway.app")
 
 
-def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None):
-    """WhatsApp a los usuarios activos de esos roles (y/o a esos usuarios) que tengan teléfono. Nunca falla:
-    si no hay teléfono o el servicio no responde, solo queda en el registro del servidor."""
+def enviar_correo_background(destino: str, asunto: str, texto: str):
+    """Correo por SMTP (Gmail de la empresa con clave de aplicación). Variables: SMTP_USER, SMTP_PASSWORD y,
+    opcionales, SMTP_HOST (smtp.gmail.com), SMTP_PORT (587) y SMTP_FROM."""
+    import html
+    import re
+    import smtplib
+    from email.message import EmailMessage
+    usuario, clave = os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASSWORD", "")
+    if not (usuario and clave):
+        print(f"CORREO SIN CONFIGURAR (faltan SMTP_USER/SMTP_PASSWORD): a {destino} -> {asunto}")
+        return
+    msg = EmailMessage()
+    msg["Subject"] = asunto
+    msg["From"] = f"Sistema de Producción Total Agro <{os.getenv('SMTP_FROM') or usuario}>"
+    msg["To"] = destino
+    msg.set_content(texto)
+    cuerpo = html.escape(texto)
+    cuerpo = re.sub(r"(https?://\S+)", r'<a href="\1" style="display:inline-block;margin-top:10px;padding:10px 16px;'
+                    r'background:#2d6a2e;color:#fff;border-radius:8px;text-decoration:none;font-weight:bold">Abrir en el sistema</a>', cuerpo)
+    msg.add_alternative(f'<div style="font-family:Arial,sans-serif;font-size:15px;color:#1c2b1a;line-height:1.5">'
+                        f'{cuerpo.replace(chr(10), "<br>")}<p style="color:#888;font-size:12px;margin-top:24px">'
+                        f'Aviso automático del Sistema de Producción · Total Agro</p></div>', subtype="html")
     try:
-        cursor.execute("""SELECT DISTINCT telefono FROM users
-                          WHERE COALESCE(activo, TRUE) AND COALESCE(telefono, '') <> ''
+        with smtplib.SMTP(os.getenv("SMTP_HOST", "smtp.gmail.com"), int(os.getenv("SMTP_PORT", "587")), timeout=20) as s:
+            s.starttls()
+            s.login(usuario, clave)
+            s.send_message(msg)
+    except Exception as e:  # noqa: BLE001
+        print(f"Error enviando correo a {destino}: {e}")
+
+
+def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None):
+    """Aviso por correo a los usuarios activos de esos roles (y/o a esos usuarios) que tengan correo. Nunca falla:
+    si no hay correo o el servicio no responde, solo queda en el registro del servidor.
+    El mensaje usa *negrita* de WhatsApp; la primera línea es el asunto."""
+    try:
+        cursor.execute("""SELECT DISTINCT correo FROM users
+                          WHERE COALESCE(activo, TRUE) AND COALESCE(correo, '') <> ''
                             AND (role = ANY(%s) OR username = ANY(%s)) AND username IS DISTINCT FROM %s""",
                        (list(roles or []), list(usuarios or []), excepto))
-        for (telefono,) in cursor.fetchall():
-            threading.Thread(target=enviar_whatsapp_background, args=(telefono, mensaje), daemon=True).start()
+        destinos = [r[0] for r in cursor.fetchall()]
     except Exception as e:  # noqa: BLE001 — un aviso nunca debe tumbar la operación
         print("No se pudo enviar el aviso:", e)
+        return
+    texto = mensaje.replace("*", "")
+    asunto = texto.split("\n", 1)[0][:120]
+    for destino in destinos:
+        threading.Thread(target=enviar_correo_background, args=(destino, asunto, texto), daemon=True).start()

@@ -50,6 +50,12 @@
                             <div class="form-text">A este número se le enviarán las notificaciones de los tickets asignados. (Asegúrate de incluir el indicativo +57 o el de tu país).</div>
                         </div>
 
+                        <div class="mb-4">
+                            <label class="form-label">Correo para avisos</label>
+                            <input type="email" class="form-control" name="correo" value="{{ usuario[5] or '' }}" placeholder="Ej: nombre@totalagro.com.co">
+                            <div class="form-text">Aquí le llegan los avisos de pedidos de materiales, solicitudes de compra y llegadas de material.</div>
+                        </div>
+
                         <div class="d-grid gap-2 d-md-flex justify-content-md-end">
                             <a href="/usuarios" class="btn btn-outline-secondary">Cancelar</a>
                             <button type="submit" class="btn btn-success">Guardar Cambios</button>
