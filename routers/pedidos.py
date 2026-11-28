@@ -244,7 +244,8 @@ def ver_pedido(request: Request, pedido_id: int):
         "p": {"id": p[0], "orden": p[1], "producto": p[2], "cantidad": p[3], "orden_estado": p[4],
               "fecha": p[5].strftime("%d/%m/%Y"), "por": p[6] or "", "nota": p[7] or "", "maquina_id": p[8],
               "estado": _estado(len(lineas), completas)},
-        "lineas": lineas, "completas": completas, "pestana": "pedidos"})
+        "lineas": lineas, "completas": completas, "pestana": "pedidos",
+        "faltan_stock": sum(1 for l in lineas if l["material_id"] and l["falta"] > max(Decimal(0), l["stock"] or 0))})
 
 
 @router.post("/inventario/pedidos/{pedido_id}/entregar")

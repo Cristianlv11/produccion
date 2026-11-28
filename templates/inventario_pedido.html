@@ -46,6 +46,9 @@
     {% if lineas|selectattr('material_id', 'none')|list %}
     <button class="inv-btn suave" id="btnActualizar">🔄 Traer lo que ya se enlazó en la receta</button>
     {% endif %}
+    {% if faltan_stock %}
+    <button class="inv-btn suave" id="btnCompras">🛒 Pedir a compras lo que no alcanza ({{ faltan_stock }})</button>
+    {% endif %}
     {% if completas < lineas|length %}
     <button class="inv-btn primario grande" id="btnEntregar">✔ Entregar</button>
     {% endif %}
@@ -84,6 +87,13 @@
     document.getElementById('error').textContent = r.error;
   }
   if (btn) btn.onclick = () => enviar(false);
+  const com = document.getElementById('btnCompras');
+  if (com) com.onclick = async () => {
+    const r = await invPost('/compras/desde_pedido/{{ p.id }}', {});
+    if (!r.ok) return alert(r.error);
+    alert(r.datos.cantidad ? 'Listo: ' + r.datos.cantidad + ' materiales quedaron en «Por comprar».' : 'Eso ya estaba pedido a compras.');
+    location.reload();
+  };
   const act = document.getElementById('btnActualizar');
   if (act) act.onclick = async () => { const r = await invPost('/inventario/pedidos/{{ p.id }}/actualizar', {}); if (r.ok) location.reload(); else alert(r.error); };
 })();

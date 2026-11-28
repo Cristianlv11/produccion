@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set borrador = oc.estado == 'borrador' %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <a class="volver" href="/compras/ordenes">&larr; Órdenes de compra</a>
+      <h1>📄 OC {{ oc.id }} · {{ oc.proveedor.nombre }}</h1>
+      <p class="inv-sub">
+        <span class="chip {{ {'borrador':'gris','aprobada':'azul','parcial':'ambar','recibida':'verde','anulada':'rojo'}[oc.estado] }}">{{ ESTADOS_OC[oc.estado] }}</span>
+        Creada el {{ oc.fecha }}{% if oc.creado_por %} por {{ oc.creado_por }}{% endif %}{% if oc.aprobado %} · aprobada el {{ oc.aprobado }} por {{ oc.aprobado_por }}{% endif %}
+        {% if motivos %}<br>Para: {{ motivos|join(', ') }}{% endif %}</p>
+    </div>
+    <div class="inv-acciones">
+      {% if oc.estado in ('aprobada', 'parcial') %}<a class="inv-btn primario" href="/compras/ordenes/{{ oc.id }}/recibir">📥 Registrar llegada</a>{% endif %}
+      {% if oc.estado != 'anulada' %}<a class="inv-btn suave" href="/compras/ordenes/{{ oc.id }}/imprimir" target="_blank">🖨️ Imprimir / PDF</a>{% endif %}
+    </div>
+  </div>
+
+  {% include "_compras_tabs.html" %}
+
+  {% if borrador and puede_aprobar %}
+  <div class="tabla" style="padding:12px 14px; margin-bottom:12px">
+    <div class="fila2" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px">
+      <label>Proveedor<select id="ocProv" class="inv-btn" style="width:100%">
+        {% for p in proveedores %}<option value="{{ p.id }}" {{ 'selected' if p.id == oc.proveedor.id else '' }}>{{ p.nombre }}</option>{% endfor %}</select></label>
+      <label>Llega más o menos el<input id="ocEntrega" type="date" class="inv-btn" style="width:100%" value="{{ oc.entrega or '' }}"></label>
+      <label>Nota para el proveedor<input id="ocNota" class="inv-btn" style="width:100%" value="{{ oc.nota }}" placeholder="Ej.: entregar en planta, de 7 a 4"></label>
+    </div>
+  </div>
+  {% else %}
+  {% if oc.nota or oc.entrega %}<p class="inv-sub">{% if oc.entrega %}Llega más o menos el {{ oc.entrega.strftime('%d/%m/%Y') }}. {% endif %}{{ oc.nota }}</p>{% endif %}
+  {% endif %}
+
+  <div class="tabla">
+    {% for l in oc.lineas %}
+    <div class="fila linea" data-id="{{ l.id }}" style="grid-template-columns: 1fr auto auto {{ 'auto' if borrador and puede_aprobar else '' }}">
+      <span><b>{{ l.nombre }}</b><small>{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}{% if not borrador %} · llegó {{ fmt(l.recibido) }} de {{ fmt(l.cantidad) }}{% endif %}</small></span>
+      {% if borrador and puede_aprobar %}
+      <label style="text-align:right"><small>Cantidad</small><input class="num cant" inputmode="decimal" value="{{ fmt(l.cantidad)|replace('.', '') }}"></label>
+      <label style="text-align:right"><small>Precio und</small><input class="num precio" inputmode="decimal" value="{{ fmt(l.precio)|replace('.', '') if l.precio is not none else '' }}" style="width:120px"></label>
+      <button class="inv-btn suave btnQuitar" aria-label="Quitar" style="min-height:40px">🗑️</button>
+      {% else %}
+      <span style="text-align:right"><b>{{ fmt(l.cantidad) }}</b> <small style="display:inline">{{ l.unidad }}</small></span>
+      <span style="text-align:right">{{ pesos(l.precio) if l.precio is not none else '—' }}<small>{{ pesos(l.subtotal) if l.subtotal is not none else '' }}</small></span>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <div class="fila" style="grid-template-columns: 1fr auto"><b>Total sin IVA</b><b id="total" style="font-size:1.3rem">{{ pesos(oc.total) }}</b></div>
+  </div>
+
+  {% if borrador and puede_aprobar %}
+  <div class="barra-acc">
+    <input id="nuevoMat" list="dlMat" class="inv-btn" style="flex:1; min-width:240px" placeholder="＋ Agregar otro material (escriba para buscar)">
+    <datalist id="dlMat">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}">{% endfor %}</datalist>
+    <input id="nuevoCant" class="num" placeholder="Cant.">
+    <button class="inv-btn suave" id="btnAgregar">Agregar</button>
+  </div>
+  <div class="barra-acc" style="justify-content:flex-end">
+    <button class="inv-btn suave" id="btnAnular" style="color:#b91c1c">Anular</button>
+    <button class="inv-btn suave" id="btnGuardar">💾 Guardar cambios</button>
+    <button class="inv-btn primario" id="btnAprobar">✔ Aprobar orden</button>
+  </div>
+  {% elif oc.estado == 'aprobada' and puede_aprobar %}
+  <div class="barra-acc" style="justify-content:flex-end"><button class="inv-btn suave" id="btnAnular" style="color:#b91c1c">Anular</button></div>
+  {% endif %}
+  <div class="error" id="error" style="text-align:right"></div>
+
+  {% if recepciones %}
+  <h2 class="titulo2">Llegadas</h2>
+  {% for r in recepciones %}
+  <div class="tabla" style="padding:12px 14px; margin-bottom:10px">
+    <b>{{ 'Factura' if r.tipo == 'factura' else 'Remisión' }} {{ r.numero }}</b> · {{ r.fecha }}{% if r.por %} · recibió {{ r.por }}{% endif %}
+    {% if r.factura %}<br><small>Factura electrónica {{ r.factura }}{% if r.total %} · total {{ pesos(r.total) }}{% endif %}</small>{% endif %}
+    <ul style="margin:6px 0">{% for x in r.lineas %}<li>{{ fmt(x.cantidad) }} {{ x.unidad }} · {{ x.nombre }}{% if x.precio is not none %} · {{ pesos(x.precio) }}{% endif %}</li>{% endfor %}</ul>
+    {% for a in r.avisos %}<div class="chip ambar" style="display:inline-block; margin:2px 0; white-space:normal">⚠ {{ a }}</div><br>{% endfor %}
+    {% if r.nota %}<small>{{ r.nota }}</small>{% endif %}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px">
+      {% for a in r.archivos %}<a class="chip gris" href="/compras/archivo/{{ a.id }}" target="_blank">📎 {{ a.nombre }}</a>{% endfor %}
+      <label class="chip azul" style="cursor:pointer">＋ Adjuntar factura<input type="file" class="adjuntar" data-id="{{ r.id }}" multiple hidden
+        accept=".pdf,.xml,.zip,image/*"></label>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const err = t => $('error').textContent = t;
+  async function guardar() {
+    const datos = await invPost('/compras/ordenes/{{ oc.id }}/datos', { proveedor_id: $('ocProv').value, entrega: $('ocEntrega').value, nota: $('ocNota').value });
+    if (!datos.ok) return datos;
+    for (const l of document.querySelectorAll('.linea')) {
+      const r = await invPost('/compras/ordenes/{{ oc.id }}/linea', { id: l.dataset.id, cantidad: l.querySelector('.cant').value, precio: l.querySelector('.precio').value });
+      if (!r.ok) return r;
+    }
+    return { ok: true };
+  }
+  function recalcular() {
+    let t = 0;
+    document.querySelectorAll('.linea').forEach(l => { const c = l.querySelector('.cant'), p = l.querySelector('.precio'); if (c && p) t += numCo(c.value) * numCo(p.value); });
+    if (document.querySelector('.linea .cant')) $('total').textContent = pesosCo(t);
+  }
+  document.querySelectorAll('.cant, .precio').forEach(i => i.addEventListener('input', recalcular));
+  const g = $('btnGuardar');
+  if (g) g.onclick = async () => { const r = await guardar(); if (r.ok) location.reload(); else err(r.error); };
+  const ap = $('btnAprobar');
+  if (ap) ap.onclick = async () => {
+    if (!confirm('¿Aprobar la orden de compra? Después no se puede cambiar.')) return;
+    let r = await guardar(); if (!r.ok) return err(r.error);
+    r = await invPost('/compras/ordenes/{{ oc.id }}/aprobar', {}); if (r.ok) location.reload(); else err(r.error);
+  };
+  const an = $('btnAnular');
+  if (an) an.onclick = async () => {
+    if (!confirm('¿Anular esta orden? Lo que tenía vuelve a «Por comprar».')) return;
+    const r = await invPost('/compras/ordenes/{{ oc.id }}/anular', {}); if (r.ok) location.reload(); else err(r.error);
+  };
+  document.querySelectorAll('.btnQuitar').forEach(b => b.onclick = async () => {
+    const r = await invPost('/compras/ordenes/{{ oc.id }}/linea/' + b.closest('.linea').dataset.id + '/borrar', {});
+    if (r.ok) location.reload(); else err(r.error);
+  });
+  const ag = $('btnAgregar');
+  if (ag) ag.onclick = async () => {
+    const o = [...document.querySelectorAll('#dlMat option')].find(x => x.value === $('nuevoMat').value);
+    if (!o) return err('Escoja el material de la lista que aparece al escribir');
+    const r = await invPost('/compras/ordenes/{{ oc.id }}/linea', { material_id: o.dataset.id, cantidad: $('nuevoCant').value });
+    if (r.ok) location.reload(); else err(r.error);
+  };
+  document.querySelectorAll('.adjuntar').forEach(inp => inp.onchange = async () => {
+    const fd = new FormData(); [...inp.files].forEach(f => fd.append('archivos', f));
+    const r = await invForm('/compras/recepciones/' + inp.dataset.id + '/archivos', fd);
+    if (!r.ok) return alert(r.error);
+    if (r.datos.avisos && r.datos.avisos.length) alert('Revise:\n• ' + r.datos.avisos.join('\n• '));
+    location.reload();
+  });
+})();
+</script>
+{% endblock %}

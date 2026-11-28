@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <a class="volver" href="/compras/ordenes/{{ oc.id }}">&larr; OC {{ oc.id }}</a>
+      <h1>📥 Llegó material · OC {{ oc.id }}</h1>
+      <p class="inv-sub">{{ oc.proveedor.nombre }}. Revise cuánto llegó de cada material contra la remisión o factura; lo que guarde entra al inventario.</p>
+    </div>
+  </div>
+
+  {% include "_compras_tabs.html" %}
+
+  <div class="tabla" style="padding:14px; margin-bottom:12px">
+    <h2 style="font-size:1.05rem; margin:0 0 8px">1. Documento que trajeron</h2>
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px">
+      <label>Tipo<select id="docTipo" class="inv-btn" style="width:100%"><option value="remision">Remisión</option><option value="factura">Factura</option></select></label>
+      <label>Número<input id="docNum" class="inv-btn" style="width:100%" placeholder="Ej.: RM-1234"></label>
+    </div>
+    <h2 style="font-size:1.05rem; margin:14px 0 6px">2. Soportes (opcional)</h2>
+    <p class="inv-sub" style="margin:0 0 8px">Foto o PDF de la remisión/factura. Si tiene la <b>factura electrónica</b> (el .zip o el .xml que llega al correo), súbala: se lee sola y se compara con la orden.</p>
+    <input type="file" id="archivos" multiple accept=".pdf,.xml,.zip,image/*" class="inv-btn" style="width:100%">
+    <div id="factura" style="margin-top:10px"></div>
+  </div>
+
+  <div class="tabla">
+    <h2 style="font-size:1.05rem; margin:12px 0 0">3. ¿Cuánto llegó?</h2>
+    {% for l in oc.lineas %}
+    <div class="fila linea" data-id="{{ l.id }}" style="grid-template-columns: 1fr auto auto">
+      <span><b>{{ l.nombre }}</b><small>{{ l.codigo }} · pedidos {{ fmt(l.cantidad) }}, ya llegaron {{ fmt(l.recibido) }}</small>
+        <small class="fact"></small></span>
+      {% if l.pendiente > 0 %}
+      <label style="text-align:right"><small>Llegó</small><input class="num cant" inputmode="decimal" value="{{ l.pendiente_txt }}" placeholder="0"></label>
+      <label style="text-align:right"><small>Precio und</small><input class="num precio" inputmode="decimal" value="{{ l.precio_txt }}" style="width:120px"></label>
+      {% else %}<span class="chip verde">✓ Completo</span><span></span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <label style="display:block; margin-top:12px">Nota (opcional)<input id="nota" class="inv-btn" style="width:100%" placeholder="Ej.: llegaron 2 cajas golpeadas"></label>
+  <div class="barra-acc" style="justify-content:flex-end; margin-bottom:90px">
+    <span class="error" id="error"></span>
+    <button class="inv-btn primario" id="btnGuardar" style="min-width:220px">✔ Guardar y entrar al inventario</button>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const lineasOC = {{ oc.lineas|map(attribute='id')|list|tojson }};
+  const nombresOC = {{ oc.lineas|map(attribute='nombre')|list|tojson }};
+  let factura = null, avisos = [];
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmtNum = n => (Math.round(n * 100) / 100).toString().replace('.', ',');
+
+  function pintar() {
+    const caja = $('factura');
+    if (!factura) { caja.innerHTML = ''; return; }
+    let h = `<div class="tabla" style="padding:10px 12px; background:#f6fbf4"><b>Factura electrónica ${esc(factura.numero)}</b> · ${esc(factura.proveedor)} (NIT ${esc(factura.nit)})` +
+            (factura.total ? ` · total ${pesosCo(factura.total)}` : '') + '<br>';
+    h += avisos.length ? avisos.map(a => `<div class="chip ambar" style="display:inline-block; margin:3px 0; white-space:normal">⚠ ${esc(a)}</div>`).join('<br>')
+                       : '<span class="chip verde">✓ Coincide con la orden</span>';
+    const sueltas = factura.lineas.map((l, i) => [l, i]).filter(([l]) => !l.oc_linea_id);
+    if (sueltas.length) {
+      h += '<p style="margin:8px 0 4px"><b>Enlace a mano lo que no se reconoció:</b></p>';
+      h += sueltas.map(([l, i]) => `<label style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:4px 0">«${esc(l.texto)}» (${fmtNum(l.cantidad)})
+        <select data-i="${i}" class="enlazar inv-btn" style="min-height:40px"><option value="">— no es de esta orden —</option>
+        ${lineasOC.map((id, k) => `<option value="${id}">${esc(nombresOC[k])}</option>`).join('')}</select></label>`).join('');
+    }
+    caja.innerHTML = h + '</div>';
+    caja.querySelectorAll('.enlazar').forEach(s => s.onchange = () => { factura.lineas[s.dataset.i].oc_linea_id = s.value ? parseInt(s.value) : null; aplicar(); });
+  }
+  // Pasa a cada línea de la orden la cantidad y el precio que dice la factura
+  function aplicar() {
+    document.querySelectorAll('.linea').forEach(fila => {
+      const id = parseInt(fila.dataset.id);
+      const ls = factura.lineas.filter(l => l.oc_linea_id === id);
+      const nota = fila.querySelector('.fact');
+      const cant = fila.querySelector('.cant'), precio = fila.querySelector('.precio');
+      if (!ls.length) { nota.textContent = factura ? 'No viene en la factura' : ''; if (cant && factura) cant.value = ''; return; }
+      const c = ls.reduce((s, l) => s + l.cantidad, 0);
+      const valor = ls.reduce((s, l) => s + (l.valor || 0), 0);
+      nota.textContent = 'Factura: ' + fmtNum(c) + (c ? ' a ' + pesosCo(valor / c) : '') + ' · «' + ls.map(l => l.texto).join(' / ') + '»';
+      if (cant) cant.value = fmtNum(c);
+      if (precio && c) precio.value = fmtNum(valor / c);
+    });
+  }
+  $('archivos').onchange = async () => {
+    const files = [...$('archivos').files].filter(f => /\.(xml|zip)$/i.test(f.name));
+    factura = null; avisos = [];
+    if (files.length) {
+      const fd = new FormData(); files.forEach(f => fd.append('archivos', f));
+      const r = await invForm('/compras/ordenes/{{ oc.id }}/leer_factura', fd);
+      if (r.ok) {
+        factura = r.datos.factura; avisos = r.datos.avisos;
+        $('docTipo').value = 'factura';
+        if (!$('docNum').value) $('docNum').value = factura.numero;
+        aplicar();
+      } else $('factura').innerHTML = '<div class="error">' + esc(r.error) + '</div>';
+    }
+    pintar();
+  };
+  $('btnGuardar').onclick = async () => {
+    const items = [...document.querySelectorAll('.linea')].filter(f => f.querySelector('.cant') && numCo(f.querySelector('.cant').value) > 0)
+      .map(f => ({ linea_id: f.dataset.id, cantidad: f.querySelector('.cant').value, precio: f.querySelector('.precio').value }));
+    if (!items.length) return $('error').textContent = 'Escriba cuánto llegó de al menos un material';
+    if (!$('docNum').value.trim()) return $('error').textContent = 'Escriba el número de la remisión o factura';
+    const datos = { items, documento_tipo: $('docTipo').value, documento_numero: $('docNum').value, nota: $('nota').value };
+    if (factura) {
+      datos.factura = { numero: factura.numero, nit: factura.nit, total: factura.total };
+      datos.avisos = avisos;
+      datos.alias = factura.lineas.filter(l => l.oc_linea_id).map(l => ({ linea_id: l.oc_linea_id, texto: l.texto }));
+    }
+    const fd = new FormData();
+    fd.append('datos', JSON.stringify(datos));
+    [...$('archivos').files].forEach(f => fd.append('archivos', f));
+    $('btnGuardar').disabled = true;
+    const r = await invForm('/compras/ordenes/{{ oc.id }}/recibir', fd);
+    if (r.ok) location.href = '/compras/ordenes/{{ oc.id }}';
+    else { $('error').textContent = r.error; $('btnGuardar').disabled = false; }
+  };
+})();
+</script>
+{% endblock %}

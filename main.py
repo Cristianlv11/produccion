@@ -139,9 +139,13 @@ async def proteger_rutas_administrativas(request: Request, call_next):
         if (path in RUTAS_SUPERVISOR and request.session.get("username")
                 and request.session.get("role") == "supervisor"):
             return await call_next(request)
-        # Perfil de inventario (Carlos): solo las páginas de inventario
-        if ((path == "/inventario" or path.startswith("/inventario/")) and request.session.get("username")
-                and request.session.get("role") == "inventario"):
+        # Perfil de inventario (Carlos): inventario y compras (pasa solicitudes y recibe lo que llega)
+        if ((path == "/inventario" or path.startswith("/inventario/") or path == "/compras" or path.startswith("/compras/"))
+                and request.session.get("username") and request.session.get("role") == "inventario"):
+            return await call_next(request)
+        # Perfil de compras (Karina): solo compras
+        if ((path == "/compras" or path.startswith("/compras/")) and request.session.get("username")
+                and request.session.get("role") == "compras"):
             return await call_next(request)
         if request.method in ("GET", "HEAD"):
             destino = path.strip("/") or ""
@@ -206,6 +210,8 @@ from routers.recetas import router as recetas_router
 app.include_router(recetas_router)
 from routers.pedidos import router as pedidos_router
 app.include_router(pedidos_router)
+from routers.compras import router as compras_router
+app.include_router(compras_router)
 app.include_router(excel_ops_router)
 app.include_router(auth_views_router)
 
@@ -377,6 +383,8 @@ def startup():
     asegurar_schema_recetas(c)
     from routers.pedidos import asegurar_schema_pedidos
     asegurar_schema_pedidos(c)
+    from routers.compras import asegurar_schema_compras
+    asegurar_schema_compras(c)
 
     c.execute("""
     CREATE TABLE IF NOT EXISTS tickets(

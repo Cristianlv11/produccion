@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🛒 Por comprar</h1>
+      <p class="inv-sub">Lo que el almacén pidió comprar. Marque lo que le va a pedir a un proveedor y cree la orden de compra.</p>
+    </div>
+    <div class="inv-acciones"><button class="inv-btn" id="btnAgregar">＋ Agregar material</button></div>
+  </div>
+
+  {% include "_compras_tabs.html" %}
+
+  {% if not solicitudes %}<div class="vacio">✓ No hay nada pendiente por comprar.</div>{% else %}
+  <div class="tabla">
+    {% for s in solicitudes %}
+    <label class="fila sol" style="grid-template-columns: auto 1fr auto auto">
+      <input type="checkbox" class="marca" value="{{ s.id }}" {{ 'checked' if puede_aprobar else '' }} style="width:24px;height:24px">
+      <span><b>{{ s.nombre }}</b>
+        <small>{{ s.codigo }} · hay {{ fmt(s.stock) }} {{ s.unidad }}{% if s.precio %} · último precio {{ pesos(s.precio) }}{% endif %}</small>
+        <small>{% if s.motivo %}<span class="chip azul">{{ s.motivo }}</span> {% endif %}{{ s.fecha }}{% if s.por %} · {{ s.por }}{% endif %}</small></span>
+      <b style="font-size:1.25rem">{{ fmt(s.cantidad) }} <small style="display:inline">{{ s.unidad }}</small></b>
+      <button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button>
+    </label>
+    {% endfor %}
+  </div>
+  {% if puede_aprobar %}
+  <div class="barra-acc">
+    <select id="proveedor" class="inv-btn" style="min-width:240px">
+      <option value="">— Escoja el proveedor —</option>
+      {% for p in proveedores %}<option value="{{ p.id }}">{{ p.nombre }}</option>{% endfor %}
+    </select>
+    <a href="/compras/proveedores" class="inv-btn suave">＋ Proveedor nuevo</a>
+    <button class="inv-btn primario" id="btnOC">📄 Crear orden de compra con lo marcado</button>
+    <span class="error" id="errorOC"></span>
+  </div>
+  {% endif %}
+  {% endif %}
+
+  {% if bajos %}
+  <h2 class="titulo2">Bajo el mínimo</h2>
+  <p class="inv-sub">Estos materiales están en o por debajo del mínimo y nadie los ha pedido.</p>
+  <div class="tabla">
+    {% for b in bajos %}
+    <div class="fila" style="grid-template-columns: 1fr auto">
+      <span><b>{{ b.nombre }}</b><small>{{ b.codigo }} · hay {{ fmt(b.stock) }} {{ b.unidad }}, mínimo {{ fmt(b.minimo) }}</small></span>
+      <button class="inv-btn suave btnBajo" data-id="{{ b.id }}" data-nombre="{{ b.codigo }} · {{ b.nombre }}">＋ Pedir</button>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<dialog class="inv-dialog" id="dlg">
+  <form method="dialog" id="formSol">
+    <h2>Pedir a compras</h2>
+    <label>Material<input id="solMat" list="dlMat" autocomplete="off" placeholder="Escriba para buscar" required></label>
+    <datalist id="dlMat">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}">{% endfor %}</datalist>
+    <label>Cantidad<input id="solCant" class="grande" inputmode="decimal" required></label>
+    <label>Para qué (opcional)<input id="solMotivo" placeholder="Ej.: stock, orden 15, mantenimiento"></label>
+    <div class="error" id="solError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Pedir</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const opciones = [...document.querySelectorAll('#dlMat option')];
+  function abrir(nombre) { $('solMat').value = nombre || ''; $('solCant').value = ''; $('solMotivo').value = nombre ? 'Bajo el mínimo' : ''; $('solError').textContent = ''; $('dlg').showModal(); (nombre ? $('solCant') : $('solMat')).focus(); }
+  $('btnAgregar').onclick = () => abrir('');
+  document.querySelectorAll('.btnBajo').forEach(b => b.onclick = () => abrir(b.dataset.nombre));
+  $('formSol').addEventListener('submit', async e => {
+    e.preventDefault();
+    const o = opciones.find(x => x.value === $('solMat').value);
+    if (!o) { $('solError').textContent = 'Escoja el material de la lista que aparece al escribir'; return; }
+    const r = await invPost('/compras/solicitudes', { material_id: o.dataset.id, cantidad: $('solCant').value, motivo: $('solMotivo').value });
+    if (r.ok) location.reload(); else $('solError').textContent = r.error;
+  });
+  document.querySelectorAll('.btnDescartar').forEach(b => b.onclick = async ev => {
+    ev.preventDefault();
+    if (!confirm('¿Descartar esta solicitud de compra?')) return;
+    const r = await invPost('/compras/solicitudes/' + b.dataset.id + '/descartar', {});
+    if (r.ok) b.closest('.fila').remove(); else alert(r.error);
+  });
+  const btnOC = $('btnOC');
+  if (btnOC) btnOC.onclick = async () => {
+    const ids = [...document.querySelectorAll('.marca:checked')].map(x => x.value);
+    if (!ids.length) { $('errorOC').textContent = 'Marque al menos un material'; return; }
+    if (!$('proveedor').value) { $('errorOC').textContent = 'Escoja el proveedor'; return; }
+    btnOC.disabled = true;
+    const r = await invPost('/compras/ordenes', { proveedor_id: $('proveedor').value, solicitudes: ids });
+    if (r.ok) location.href = '/compras/ordenes/' + r.datos.id; else { $('errorOC').textContent = r.error; btnOC.disabled = false; }
+  };
+})();
+</script>
+{% endblock %}

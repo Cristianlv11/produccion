@@ -23,7 +23,7 @@ import openpyxl
 import psycopg2
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from routers.nomenclatura import armar_nombre, limpiar, proponer  # noqa: E402
+from routers.nomenclatura import buscar_material, firma, limpiar  # noqa: E402
 from routers.recetas import asegurar_schema_recetas  # noqa: E402
 
 # Título del bloque en el Excel → palabras que debe tener el nombre del producto en la tabla maquinas
@@ -66,39 +66,6 @@ def leer_bloques(wb):
                     continue
                 salida.setdefault(clave, []).append((desc.replace("ϕ", "Ø"), cant, precio, terc))
     return salida
-
-
-def firma(nombre):
-    fam, at = proponer(nombre)
-    return fam, {k: v for k, v in at.items() if v}
-
-
-def buscar_material(desc, materiales, por_nombre):
-    """Devuelve el id del material del inventario que corresponde a la descripción del Excel, o None."""
-    exacto = por_nombre.get(limpiar(desc))
-    if exacto:
-        return exacto
-    fam, at = firma(desc)
-    # La familia debe ser lo primero que dice la descripción («PERILLA ... CON EJE» no es un eje)
-    if not fam or not at or firma(" ".join(limpiar(desc).split()[:2]))[0] != fam:
-        return None
-    estandar = armar_nombre(fam, at)
-    if estandar in por_nombre:
-        return por_nombre[estandar]
-    # Misma familia y medidas: todo lo que ambos dicen debe coincidir, y las medidas principales deben estar en ambos
-    principales = [k for k in ("diametro", "largo", "referencia", "espesor", "potencia", "acabado") if k in at]
-    mejores, puntos = [], -1
-    for mid, mfam, mat in materiales:
-        if mfam != fam or any(mat.get(k) != at[k] for k in principales):
-            continue
-        if any(k in mat and mat[k] != v for k, v in at.items()):
-            continue
-        p = sum(1 for k in at if k in mat)
-        if p > puntos:
-            mejores, puntos = [mid], p
-        elif p == puntos:
-            mejores.append(mid)
-    return mejores[0] if len(mejores) == 1 and principales else None
 
 
 def main():

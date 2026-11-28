@@ -1,0 +1,55 @@
+{# Parte común de las páginas de compras: estilos del inventario, pestañas y ayudas de JS #}
+<link rel="stylesheet" href="/static/inventario.css?v=20261128a">
+{% set secciones = [
+  ("solicitudes", "/compras/solicitudes", "🛒", "Por comprar"),
+  ("ordenes", "/compras/ordenes", "📄", "Órdenes de compra"),
+  ("proveedores", "/compras/proveedores", "🏢", "Proveedores"),
+] %}
+<nav class="inv-tabs" aria-label="Secciones de compras">
+  {% for clave, href, ico, texto in secciones %}
+  <a href="{{ href }}" {% if pestana == clave %}class="activo" aria-current="page"{% endif %}>{{ ico }} {{ texto }}</a>
+  {% endfor %}
+  {% if request.session.get("role") in ("admin", "inventario") %}<a href="/inventario">📦 Inventario</a>{% endif %}
+</nav>
+<nav class="inv-abajo" aria-label="Secciones de compras">
+  {% for clave, href, ico, texto in secciones %}
+  <a href="{{ href }}" {% if pestana == clave %}class="activo" aria-current="page"{% endif %}><span>{{ ico }}</span>{{ texto }}</a>
+  {% endfor %}
+</nav>
+<style>
+  .inv-tabs { display: flex !important; }
+  .chip { padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: .8rem; white-space: nowrap; }
+  .chip.verde { background: #dcfce7; color: #166534; } .chip.ambar { background: #fef3c7; color: #92400e; }
+  .chip.azul { background: #e0e7ff; color: #3730a3; } .chip.gris { background: #f1f5f9; color: #334155; }
+  .chip.rojo { background: #fee2e2; color: #991b1b; }
+  .inv-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .inv-chips a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 999px; border: 1px solid var(--inv-borde);
+                 background: #fff; font-weight: 700; color: inherit; text-decoration: none; }
+  .inv-chips a.activo { background: var(--inv-verde); color: #fff; border-color: var(--inv-verde); }
+  .vacio { background: #fff; border: 1px dashed var(--inv-borde); border-radius: 16px; padding: 22px; text-align: center; color: var(--inv-gris); }
+  .tabla { background: #fff; border: 1px solid var(--inv-borde); border-radius: 16px; padding: 0 14px; }
+  .fila { display: grid; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid #eef2ea; }
+  .fila:first-child { border-top: 0; }
+  .fila small { color: var(--inv-gris); display: block; }
+  .num { width: 100px; min-height: 46px; font-size: 1.1rem; font-weight: 800; text-align: right; border: 2px solid var(--inv-borde); border-radius: 12px; padding: 0 10px; }
+  .error { color: var(--inv-rojo); font-weight: 700; }
+  .titulo2 { font-size: 1.15rem; margin: 26px 0 8px; }
+  .barra-acc { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 14px 0; }
+</style>
+<script>
+  async function invPost(url, datos) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+    let j = {};
+    try { j = await r.json(); } catch (e) {}
+    return { ok: r.ok, estado: r.status, datos: j, error: j.detail || (r.ok ? '' : 'No se pudo guardar (' + r.status + ')') };
+  }
+  async function invForm(url, fd) {
+    const r = await fetch(url, { method: 'POST', body: fd });
+    let j = {};
+    try { j = await r.json(); } catch (e) {}
+    return { ok: r.ok, estado: r.status, datos: j, error: j.detail || (r.ok ? '' : 'No se pudo guardar (' + r.status + ')') };
+  }
+  // Número escrito a la colombiana («1.200,5») a número de JS
+  function numCo(t) { t = String(t || '').trim(); if (/,/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); return parseFloat(t) || 0; }
+  function pesosCo(n) { return '$' + Math.round(n).toLocaleString('es-CO'); }
+</script>

@@ -20,6 +20,7 @@
         {{ item("/metricas_operarios", "Métricas", ["/metricas"]) }}
         {{ item("/bonos", "Bonos", ["/bonos"]) }}
         {{ item("/inventario", "Inventario", ["/inventario"]) }}
+        {{ item("/compras", "Compras", ["/compras"]) }}
         {{ item("/configuracion", "Configuración", ["/configuracion", "/admin_tools"]) }}
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "inventario" %}
@@ -31,6 +32,12 @@
         {{ item("/inventario/etiquetas", "Etiquetas", none) }}
         {{ item("/inventario/nombres", "Nombres", none) }}
         {{ item("/inventario/recetas", "Recetas", none) }}
+        {{ item("/compras", "Compras", ["/compras"]) }}
+        <a href="/logout" class="menu-salir">Salir</a>
+        {% elif request and request.session.get("role") == "compras" %}
+        {{ item("/compras/solicitudes", "Por comprar", none) }}
+        {{ item("/compras/ordenes", "Órdenes de compra", ["/compras/ordenes"]) }}
+        {{ item("/compras/proveedores", "Proveedores", none) }}
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "supervisor" %}
         <a href="/produccion_en_proceso">Producto en proceso</a>

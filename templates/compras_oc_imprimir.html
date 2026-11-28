@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orden de compra {{ oc.id }} · Total Agro</title>
+<style>
+  body { font-family: system-ui, Segoe UI, Arial, sans-serif; color: #1c2b1a; margin: 0; background: #fff; }
+  .hoja { max-width: 800px; margin: 0 auto; padding: 32px 28px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 3px solid #2d6a2e; padding-bottom: 14px; }
+  header img { height: 54px; }
+  h1 { font-size: 1.4rem; margin: 0; color: #2d6a2e; }
+  .meta { text-align: right; font-size: .95rem; }
+  .bloques { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0; font-size: .95rem; }
+  .bloques div { background: #f6f8f4; border-radius: 10px; padding: 10px 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+  th { text-align: left; background: #2d6a2e; color: #fff; padding: 8px; }
+  td { padding: 8px; border-bottom: 1px solid #e3e8df; }
+  .der { text-align: right; white-space: nowrap; }
+  tfoot td { font-weight: 800; font-size: 1.05rem; border: 0; }
+  .nota { margin-top: 16px; font-size: .95rem; }
+  .firma { margin-top: 48px; display: flex; gap: 40px; }
+  .firma div { border-top: 1px solid #1c2b1a; padding-top: 6px; min-width: 220px; font-size: .9rem; }
+  .imprimir { position: fixed; right: 16px; bottom: 16px; padding: 12px 18px; border-radius: 12px; border: 0; background: #2d6a2e; color: #fff; font-weight: 700; font-size: 1rem; cursor: pointer; }
+  @media print { .imprimir { display: none; } .hoja { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="hoja">
+  <header>
+    <div><img src="/static/logo.png" alt="Total Agro"><h1>Orden de compra N.º {{ oc.id }}</h1></div>
+    <div class="meta">Fecha: {{ oc.aprobado or oc.fecha }}<br>{% if oc.estado == 'borrador' %}<b>BORRADOR · sin aprobar</b>{% else %}Aprobada por {{ oc.aprobado_por }}{% endif %}</div>
+  </header>
+  <div class="bloques">
+    <div><b>Proveedor</b><br>{{ oc.proveedor.nombre }}{% if oc.proveedor.nit %}<br>NIT {{ oc.proveedor.nit }}{% endif %}
+      {% if oc.proveedor.contacto %}<br>{{ oc.proveedor.contacto }}{% endif %}{% if oc.proveedor.telefono %}<br>{{ oc.proveedor.telefono }}{% endif %}</div>
+    <div><b>Entregar en</b><br>Total Agro{% if oc.entrega %}<br>Fecha esperada: {{ oc.entrega.strftime('%d/%m/%Y') }}{% endif %}
+      <br>Por favor citar el número de esta orden en la remisión y la factura.</div>
+  </div>
+  <table>
+    <thead><tr><th>#</th><th>Descripción</th><th class="der">Cantidad</th><th class="der">Precio und</th><th class="der">Subtotal</th></tr></thead>
+    <tbody>
+      {% for l in oc.lineas %}
+      <tr><td>{{ loop.index }}</td><td>{{ l.nombre }}</td><td class="der">{{ fmt(l.cantidad) }} {{ l.unidad }}</td>
+        <td class="der">{{ pesos(l.precio) if l.precio is not none else '' }}</td><td class="der">{{ pesos(l.subtotal) if l.subtotal is not none else '' }}</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="4" class="der">Total antes de IVA</td><td class="der">{{ pesos(oc.total) }}</td></tr></tfoot>
+  </table>
+  {% if oc.nota %}<p class="nota"><b>Nota:</b> {{ oc.nota }}</p>{% endif %}
+  <div class="firma"><div>Compras · Total Agro</div><div>Recibido proveedor</div></div>
+</div>
+<button class="imprimir" onclick="window.print()">🖨️ Imprimir o guardar PDF</button>
+</body>
+</html>

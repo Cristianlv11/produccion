@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>📄 Órdenes de compra</h1>
+      <p class="inv-sub">Borrador → aprobada (se envía al proveedor) → recibida cuando llega todo.</p>
+    </div>
+  </div>
+
+  {% include "_compras_tabs.html" %}
+
+  <div class="inv-chips">
+    <a class="{{ 'activo' if ver == 'abiertas' else '' }}" href="?ver=abiertas">Abiertas</a>
+    <a class="{{ 'activo' if ver != 'abiertas' else '' }}" href="?ver=cerradas">Recibidas y anuladas</a>
+  </div>
+
+  {% if not ocs %}<div class="vacio">{{ 'No hay órdenes abiertas. Se crean desde «Por comprar».' if ver == 'abiertas' else 'Todavía no hay órdenes cerradas.' }}</div>{% endif %}
+  <div class="inv-lista">
+    {% for o in ocs %}
+    <a class="inv-mat" href="/compras/ordenes/{{ o.id }}" style="text-decoration:none;color:inherit">
+      <div class="inv-mat-top"><span class="cod">OC {{ o.id }}</span><span>{{ o.fecha }}</span></div>
+      <div class="inv-mat-nombre">{{ o.proveedor }}</div>
+      <div class="inv-mat-stock"><b>{{ pesos(o.total) }}</b><span class="unidad">sin IVA · {{ o.lineas }} materiales</span></div>
+      <div>
+        <span class="chip {{ {'borrador':'gris','aprobada':'azul','parcial':'ambar','recibida':'verde','anulada':'rojo'}[o.estado] }}">{{ ESTADOS_OC[o.estado] }}</span>
+        {% if o.estado == 'parcial' %}<span class="chip gris">{{ o.completas }}/{{ o.lineas }} completos</span>{% endif %}
+        {% if o.entrega and o.estado in ('aprobada', 'parcial') %}<span class="chip gris">Llega ~{{ o.entrega }}</span>{% endif %}
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

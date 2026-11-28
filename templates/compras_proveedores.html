@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🏢 Proveedores</h1>
+      <p class="inv-sub">El NIT sirve para comprobar que la factura electrónica sea del proveedor de la orden.</p>
+    </div>
+    {% if puede_aprobar %}<div class="inv-acciones"><button class="inv-btn primario" id="btnNuevo">＋ Proveedor</button></div>{% endif %}
+  </div>
+
+  {% include "_compras_tabs.html" %}
+
+  {% if not proveedores %}<div class="vacio">Todavía no hay proveedores. Agregue el primero.</div>{% endif %}
+  <div class="inv-lista">
+    {% for p in proveedores %}
+    <div class="inv-mat">
+      <div class="inv-mat-nombre">{{ p.nombre }}</div>
+      <div class="inv-mat-nota">{% if p.nit %}NIT {{ p.nit }}{% endif %}{% if p.contacto %} · {{ p.contacto }}{% endif %}
+        {% if p.telefono %}<br>📞 {{ p.telefono }}{% endif %}{% if p.correo %}<br>✉️ {{ p.correo }}{% endif %}{% if p.nota %}<br>{{ p.nota }}{% endif %}</div>
+      {% if puede_aprobar %}<button class="inv-btn suave btnEditar" data-p='{{ p|tojson }}'>✏️ Editar</button>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<dialog class="inv-dialog" id="dlg">
+  <form method="dialog" id="formProv">
+    <h2 id="titulo">Proveedor</h2>
+    <label>Nombre<input id="pNombre" required></label>
+    <div class="fila2">
+      <label>NIT<input id="pNit" placeholder="900123456-7"></label>
+      <label>Teléfono<input id="pTel" inputmode="tel"></label>
+    </div>
+    <label>Correo<input id="pCorreo" type="email"></label>
+    <label>Contacto<input id="pContacto" placeholder="Nombre del asesor"></label>
+    <label>Nota<input id="pNota" placeholder="Ej.: tornillería, entrega en 2 días"></label>
+    <div class="error" id="pError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  let id = null;
+  function abrir(p) {
+    id = p ? p.id : null;
+    $('titulo').textContent = p ? 'Editar proveedor' : 'Proveedor nuevo';
+    $('pNombre').value = p ? p.nombre : ''; $('pNit').value = p ? p.nit : ''; $('pTel').value = p ? p.telefono : '';
+    $('pCorreo').value = p ? p.correo : ''; $('pContacto').value = p ? p.contacto : ''; $('pNota').value = p ? p.nota : '';
+    $('pError').textContent = ''; $('dlg').showModal(); $('pNombre').focus();
+  }
+  const n = $('btnNuevo'); if (n) n.onclick = () => abrir(null);
+  document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(JSON.parse(b.dataset.p)));
+  $('formProv').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await invPost('/compras/proveedores', { id, nombre: $('pNombre').value, nit: $('pNit').value, telefono: $('pTel').value,
+      correo: $('pCorreo').value, contacto: $('pContacto').value, nota: $('pNota').value });
+    if (r.ok) location.reload(); else $('pError').textContent = r.error;
+  });
+})();
+</script>
+{% endblock %}
