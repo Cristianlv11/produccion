@@ -4,28 +4,45 @@
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      <h1>🛒 Por comprar</h1>
-      <p class="inv-sub">Lo que el almacén pidió comprar. Marque lo que le va a pedir a un proveedor y cree la orden de compra.</p>
+      <h1>🛒 Solicitudes de compra</h1>
+      <p class="inv-sub">Materiales, equipos, herramientas y dotación. Marque lo que va a pedir a un proveedor y cree la orden de compra.</p>
     </div>
-    <div class="inv-acciones"><button class="inv-btn" id="btnAgregar">＋ Agregar material</button></div>
+    <div class="inv-acciones">
+      <button class="inv-btn primario" id="btnAgregar">＋ Solicitar</button>
+      <a class="inv-btn suave" href="/compras/solicitudes/excel">⬇ Excel</a>
+    </div>
   </div>
 
   {% include "_compras_tabs.html" %}
 
-  {% if not solicitudes %}<div class="vacio">✓ No hay nada pendiente por comprar.</div>{% else %}
+  <div class="inv-chips">
+    <a class="{{ 'activo' if ver == 'pedir' else '' }}" href="?ver=pedir"><span class="punto rojo"></span>Pendiente por pedir ({{ cuenta.pedir }})</a>
+    <a class="{{ 'activo' if ver == 'llegar' else '' }}" href="?ver=llegar"><span class="punto ambar"></span>Pendiente por llegar ({{ cuenta.llegar }})</a>
+    <a class="{{ 'activo' if ver == 'llego' else '' }}" href="?ver=llego"><span class="punto verde"></span>Llegó ({{ cuenta.llego }})</a>
+  </div>
+
+  {% if not solicitudes %}<div class="vacio">{{ {'pedir': '✓ No hay nada pendiente por pedir.', 'llegar': 'No hay nada esperando que llegue.', 'llego': 'Todavía no ha llegado nada.'}[ver] }}</div>{% else %}
   <div class="tabla">
     {% for s in solicitudes %}
-    <label class="fila sol" style="grid-template-columns: auto 1fr auto auto">
-      <input type="checkbox" class="marca" value="{{ s.id }}" {{ 'checked' if puede_aprobar else '' }} style="width:24px;height:24px">
+    {% set marcable = ver == 'pedir' and s.estado == 'pedir' and puede_aprobar %}
+    <label class="fila sol est-{{ s.estado }}" style="grid-template-columns: {{ 'auto ' if marcable else '' }}1fr auto {{ 'auto' if ver == 'pedir' and s.estado == 'pedir' else '' }}">
+      {% if marcable %}<input type="checkbox" class="marca" value="{{ s.id }}" style="width:24px;height:24px">{% endif %}
       <span><b>{{ s.nombre }}</b>
-        <small>{{ s.codigo }} · hay {{ fmt(s.stock) }} {{ s.unidad }}{% if s.precio %} · último precio {{ pesos(s.precio) }}{% endif %}</small>
-        <small>{% if s.motivo %}<span class="chip azul">{{ s.motivo }}</span> {% endif %}{{ s.fecha }}{% if s.por %} · {{ s.por }}{% endif %}</small></span>
-      <b style="font-size:1.25rem">{{ fmt(s.cantidad) }} <small style="display:inline">{{ s.unidad }}</small></b>
-      <button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button>
+        <small>{% if s.material_id %}{{ s.codigo }} · hay {{ fmt(s.stock) }} {{ s.unidad }}{% else %}No es del inventario{% endif %}{% if s.precio %} · {{ pesos(s.precio) }} c/u{% endif %}</small>
+        <small>
+          {% if s.prioridad == 'necesaria' %}<span class="chip rojo">NECESARIA</span>{% elif s.prioridad == 'si_se_consigue' %}<span class="chip gris">Si se consigue</span>{% endif %}
+          {% if s.motivo %}<span class="chip azul">{{ s.motivo }}</span>{% endif %}
+          {{ s.fecha }}{% if s.por %} · {{ s.por }}{% endif %}
+          {% if s.oc_id %} · <a href="/compras/ordenes/{{ s.oc_id }}">OC {{ s.oc_id }}{% if s.proveedor %} · {{ s.proveedor }}{% endif %}</a>{% endif %}
+          {% if s.estado == 'borrador' %}<span class="chip gris">En borrador</span>{% endif %}
+        </small>
+        {% if s.nota %}<small>📝 {{ s.nota }}</small>{% endif %}</span>
+      <b style="font-size:1.25rem; text-align:right">{{ fmt(s.cantidad) }}{% if s.estado == 'llegar' and s.recibido %}<small>llegaron {{ fmt(s.recibido) }}</small>{% endif %}</b>
+      {% if ver == 'pedir' and s.estado == 'pedir' %}<button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button>{% endif %}
     </label>
     {% endfor %}
   </div>
-  {% if puede_aprobar %}
+  {% if ver == 'pedir' and puede_aprobar and cuenta.pedir %}
   <div class="barra-acc">
     <select id="proveedor" class="inv-btn" style="min-width:240px">
       <option value="">— Escoja el proveedor —</option>
@@ -45,7 +62,7 @@
     {% for b in bajos %}
     <div class="fila" style="grid-template-columns: 1fr auto">
       <span><b>{{ b.nombre }}</b><small>{{ b.codigo }} · hay {{ fmt(b.stock) }} {{ b.unidad }}, mínimo {{ fmt(b.minimo) }}</small></span>
-      <button class="inv-btn suave btnBajo" data-id="{{ b.id }}" data-nombre="{{ b.codigo }} · {{ b.nombre }}">＋ Pedir</button>
+      <button class="inv-btn suave btnBajo" data-nombre="{{ b.codigo }} · {{ b.nombre }}">＋ Pedir</button>
     </div>
     {% endfor %}
   </div>
@@ -54,30 +71,53 @@
 
 <dialog class="inv-dialog" id="dlg">
   <form method="dialog" id="formSol">
-    <h2>Pedir a compras</h2>
-    <label>Material<input id="solMat" list="dlMat" autocomplete="off" placeholder="Escriba para buscar" required></label>
+    <h2>Solicitar compra</h2>
+    <label>¿Qué se necesita?<input id="solMat" list="dlMat" autocomplete="off" placeholder="Material del inventario, herramienta o dotación" required></label>
     <datalist id="dlMat">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}">{% endfor %}</datalist>
+    <small id="solTipo" style="color:var(--inv-gris)">Si es del inventario, escójalo de la lista. Si no (herramienta, dotación…), escríbalo con medidas y referencia.</small>
     <label>Cantidad<input id="solCant" class="grande" inputmode="decimal" required></label>
-    <label>Para qué (opcional)<input id="solMotivo" placeholder="Ej.: stock, orden 15, mantenimiento"></label>
+    <label>Observación: para qué o para quién<input id="solMotivo" placeholder="Ej.: Picapasto Luigi, Andrés, ensamble, bajo inventario"></label>
+    <label>Prioridad<select id="solPrioridad">
+      <option value="necesaria">NECESARIA</option>
+      <option value="">Normal</option>
+      <option value="si_se_consigue">Si no se consigue no pasa nada</option></select></label>
+    <label>Nota para Karina (opcional)<input id="solNota" placeholder="Ej.: hay poquitas, faltan 20, referencia de la foto"></label>
     <div class="error" id="solError"></div>
     <div class="botones">
       <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
-      <button type="submit" class="inv-btn primario">Pedir</button>
+      <button type="submit" class="inv-btn primario">Solicitar</button>
     </div>
   </form>
 </dialog>
+<style>
+  .punto { width: 12px; height: 12px; border-radius: 50%; display: inline-block; margin-right: 8px; }
+  .punto.rojo { background: #ff0000; } .punto.ambar { background: #ffc000; } .punto.verde { background: #00b050; }
+  .fila.sol { border-left: 5px solid transparent; padding-left: 10px; margin-left: -14px; }
+  .fila.est-pedir { border-left-color: #ff0000; } .fila.est-borrador { border-left-color: #ff9a9a; }
+  .fila.est-llegar { border-left-color: #ffc000; } .fila.est-llego { border-left-color: #00b050; }
+  .fila small a { color: var(--inv-verde); font-weight: 700; }
+</style>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
   const opciones = [...document.querySelectorAll('#dlMat option')];
-  function abrir(nombre) { $('solMat').value = nombre || ''; $('solCant').value = ''; $('solMotivo').value = nombre ? 'Bajo el mínimo' : ''; $('solError').textContent = ''; $('dlg').showModal(); (nombre ? $('solCant') : $('solMat')).focus(); }
+  const elegido = () => opciones.find(x => x.value === $('solMat').value);
+  $('solMat').addEventListener('input', () => {
+    $('solTipo').textContent = elegido() ? '✓ Material del inventario' : ($('solMat').value.trim() ? 'No es del inventario: se pedirá como lo escribió.' : $('solTipo').textContent);
+  });
+  function abrir(nombre) {
+    $('solMat').value = nombre || ''; $('solCant').value = ''; $('solMotivo').value = nombre ? 'Bajo el mínimo' : '';
+    $('solNota').value = ''; $('solPrioridad').value = 'necesaria'; $('solError').textContent = '';
+    $('dlg').showModal(); (nombre ? $('solCant') : $('solMat')).focus();
+  }
   $('btnAgregar').onclick = () => abrir('');
   document.querySelectorAll('.btnBajo').forEach(b => b.onclick = () => abrir(b.dataset.nombre));
   $('formSol').addEventListener('submit', async e => {
     e.preventDefault();
-    const o = opciones.find(x => x.value === $('solMat').value);
-    if (!o) { $('solError').textContent = 'Escoja el material de la lista que aparece al escribir'; return; }
-    const r = await invPost('/compras/solicitudes', { material_id: o.dataset.id, cantidad: $('solCant').value, motivo: $('solMotivo').value });
+    const o = elegido();
+    const r = await invPost('/compras/solicitudes', {
+      material_id: o ? o.dataset.id : null, descripcion: o ? '' : $('solMat').value, cantidad: $('solCant').value,
+      motivo: $('solMotivo').value, prioridad: $('solPrioridad').value, nota: $('solNota').value });
     if (r.ok) location.reload(); else $('solError').textContent = r.error;
   });
   document.querySelectorAll('.btnDescartar').forEach(b => b.onclick = async ev => {
@@ -89,7 +129,7 @@
   const btnOC = $('btnOC');
   if (btnOC) btnOC.onclick = async () => {
     const ids = [...document.querySelectorAll('.marca:checked')].map(x => x.value);
-    if (!ids.length) { $('errorOC').textContent = 'Marque al menos un material'; return; }
+    if (!ids.length) { $('errorOC').textContent = 'Marque lo que le va a pedir a este proveedor'; return; }
     if (!$('proveedor').value) { $('errorOC').textContent = 'Escoja el proveedor'; return; }
     btnOC.disabled = true;
     const r = await invPost('/compras/ordenes', { proveedor_id: $('proveedor').value, solicitudes: ids });

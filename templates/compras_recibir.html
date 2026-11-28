@@ -28,7 +28,7 @@
     <h2 style="font-size:1.05rem; margin:12px 0 0">3. ¿Cuánto llegó?</h2>
     {% for l in oc.lineas %}
     <div class="fila linea" data-id="{{ l.id }}" style="grid-template-columns: 1fr auto auto">
-      <span><b>{{ l.nombre }}</b><small>{{ l.codigo }} · pedidos {{ fmt(l.cantidad) }}, ya llegaron {{ fmt(l.recibido) }}</small>
+      <span><b>{{ l.nombre }}</b><small>{{ l.codigo if l.material_id else 'No es del inventario' }} · pedidos {{ fmt(l.cantidad) }}, ya llegaron {{ fmt(l.recibido) }}</small>
         <small class="fact"></small></span>
       {% if l.pendiente > 0 %}
       <label style="text-align:right"><small>Llegó</small><input class="num cant" inputmode="decimal" value="{{ l.pendiente_txt }}" placeholder="0"></label>

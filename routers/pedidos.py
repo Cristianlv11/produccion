@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 from database import db
 from routers.inventario import _num, _permitido, _plantilla, fmt
 from routers.recetas import asegurar_schema_recetas
+from utils_wpp import URL_APP, avisar_roles
 
 router = APIRouter()
 
@@ -168,6 +169,10 @@ async def crear_pedido(request: Request):
         c.execute("INSERT INTO inv_pedido_lineas (pedido_id, material_id, descripcion, requerido) VALUES (%s,%s,%s,%s)",
                   (pid, material_id, None if material_id else desc, cant * orden[1]))
     conn.commit()
+    c.execute("SELECT nombre FROM maquinas WHERE id = %s", (orden[0],))
+    avisar_roles(c, ["inventario"], f"📋 *Nuevo pedido de materiales* de {request.session.get('username')}: orden {orden_id} · "
+                 f"{c.fetchone()[0]} × {orden[1]} ({len(lineas)} materiales).\n{URL_APP}/inventario/pedidos/{pid}",
+                 excepto=request.session.get("username"))
     conn.close()
     return {"ok": True, "id": pid}
 
@@ -291,6 +296,12 @@ async def entregar(request: Request, pedido_id: int):
         raise HTTPException(status_code=409, detail="No alcanza el stock de: " + ", ".join(sin_stock) + ". ¿Entregar de todas formas?")
     sincronizar_consumos(c, orden_id, usuario)
     conn.commit()
+    c.execute("""SELECT p.solicitado_por, COUNT(pl.id), COUNT(pl.id) FILTER (WHERE pl.entregado >= pl.requerido)
+                 FROM inv_pedidos p JOIN inv_pedido_lineas pl ON pl.pedido_id = p.id WHERE p.id = %s GROUP BY p.solicitado_por""", (pedido_id,))
+    f = c.fetchone()
+    if f and f[0]:
+        avisar_roles(c, [], f"📦 *{usuario}* entregó materiales de la orden {orden_id} · {producto}: "
+                     f"{f[2]} de {f[1]} completos.\n{URL_APP}/inventario/pedidos/{pedido_id}", excepto=usuario, usuarios=[f[0]])
     conn.close()
     return {"ok": True}
 

@@ -24,6 +24,7 @@ from database import db
 from routers.inventario import _num, asegurar_schema_inventario, fmt, pesos
 from routers.nomenclatura import buscar_material, firma, limpiar
 from routers.pedidos import asegurar_schema_pedidos
+from utils_wpp import URL_APP, avisar_roles
 
 router = APIRouter()
 
@@ -85,6 +86,11 @@ def asegurar_schema_compras(cursor):
             solicitado_por TEXT,
             creado TIMESTAMP DEFAULT NOW()
         )""")
+    # Como en el formato de Excel: herramientas y dotación que no son del inventario van como texto,
+    # con prioridad («necesaria» o «si se consigue») y notas para compras
+    cursor.execute("ALTER TABLE compras_solicitudes ADD COLUMN IF NOT EXISTS prioridad TEXT")
+    cursor.execute("ALTER TABLE compras_solicitudes ADD COLUMN IF NOT EXISTS nota TEXT")
+    cursor.execute("ALTER TABLE compras_solicitudes ADD COLUMN IF NOT EXISTS oc_linea_id INTEGER REFERENCES compras_oc_lineas(id) ON DELETE SET NULL")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS compras_recepciones(
             id SERIAL PRIMARY KEY,
@@ -164,18 +170,47 @@ def inicio_compras(request: Request):
 
 # ===================== Solicitudes =====================
 
+ESTADO_SOLICITUD_SQL = """
+    CASE WHEN s.estado = 'pendiente' THEN 'pedir'
+         WHEN o.estado = 'borrador' THEN 'borrador'
+         WHEN o.estado = 'recibida' OR l.recibido >= l.cantidad THEN 'llego'
+         WHEN o.estado IN ('aprobada', 'parcial') THEN 'llegar'
+         ELSE 'pedir' END"""
+ESTADOS_SOLICITUD = {"pedir": "Pendiente por pedir", "borrador": "En orden de compra (borrador)",
+                     "llegar": "Pendiente por llegar", "llego": "Llegó"}
+
+
+def _solicitudes(c, donde="TRUE", params=()):
+    c.execute(f"""
+        SELECT s.id, s.material_id, i.codigo, COALESCE(i.nombre, s.descripcion), i.unidad, i.stock, i.precio, s.cantidad,
+               s.motivo, s.solicitado_por, s.creado, s.pedido_id, s.prioridad, s.nota, s.oc_id, l.precio, l.recibido,
+               {ESTADO_SOLICITUD_SQL}, p.nombre
+        FROM compras_solicitudes s LEFT JOIN inv_materiales i ON i.id = s.material_id
+        LEFT JOIN compras_oc o ON o.id = s.oc_id LEFT JOIN compras_oc_lineas l ON l.id = s.oc_linea_id
+        LEFT JOIN compras_proveedores p ON p.id = o.proveedor_id
+        WHERE s.estado <> 'descartada' AND ({donde}) ORDER BY s.creado DESC, s.id DESC""", params)
+    return [{"id": r[0], "material_id": r[1], "codigo": r[2] or "", "nombre": r[3] or "", "unidad": r[4] or "und",
+             "stock": r[5], "precio": r[15] if r[15] is not None else r[6], "cantidad": r[7], "motivo": r[8] or "",
+             "por": r[9] or "", "fecha": r[10].strftime("%d/%m/%Y"), "creado": r[10], "pedido_id": r[11],
+             "prioridad": r[12] or "", "nota": r[13] or "", "oc_id": r[14], "recibido": r[16], "estado": r[17],
+             "estado_txt": ESTADOS_SOLICITUD[r[17]], "proveedor": r[18] or ""} for r in c.fetchall()]
+
+
 @router.get("/compras/solicitudes", response_class=HTMLResponse)
-def ver_solicitudes(request: Request):
+def ver_solicitudes(request: Request, ver: str = "pedir"):
     _permitido(request)
     conn, c = _conn()
-    c.execute("""
-        SELECT s.id, s.material_id, i.codigo, COALESCE(i.nombre, s.descripcion), i.unidad, i.stock, i.precio, s.cantidad,
-               s.motivo, s.solicitado_por, s.creado, s.pedido_id
-        FROM compras_solicitudes s LEFT JOIN inv_materiales i ON i.id = s.material_id
-        WHERE s.estado = 'pendiente' ORDER BY s.creado, i.nombre""")
-    solicitudes = [{"id": r[0], "material_id": r[1], "codigo": r[2] or "", "nombre": r[3], "unidad": r[4] or "und",
-                    "stock": r[5], "precio": r[6], "cantidad": r[7], "motivo": r[8] or "", "por": r[9] or "",
-                    "fecha": r[10].strftime("%d/%m/%Y"), "pedido_id": r[11]} for r in c.fetchall()]
+    todas = _solicitudes(c, "s.creado > NOW() - INTERVAL '120 days' OR s.estado = 'pendiente'")
+    cuenta = {"pedir": sum(1 for s in todas if s["estado"] in ("pedir", "borrador")),
+              "llegar": sum(1 for s in todas if s["estado"] == "llegar"),
+              "llego": sum(1 for s in todas if s["estado"] == "llego")}
+    if ver not in cuenta:
+        ver = "pedir"
+    if ver == "pedir":
+        solicitudes = sorted([s for s in todas if s["estado"] in ("pedir", "borrador")],
+                             key=lambda s: (s["estado"] != "pedir", s["prioridad"] != "necesaria", s["creado"]))
+    else:
+        solicitudes = [s for s in todas if s["estado"] == ver][:300]
     # Bajo el mínimo y sin solicitud pendiente ni OC abierta: sugerencias
     c.execute("""
         SELECT i.id, i.codigo, i.nombre, i.unidad, i.stock, i.stock_minimo FROM inv_materiales i
@@ -185,8 +220,8 @@ def ver_solicitudes(request: Request):
                           WHERE l.material_id = i.id AND o.estado IN ('borrador','aprobada','parcial') AND l.recibido < l.cantidad)
         ORDER BY i.nombre""")
     bajos = [{"id": r[0], "codigo": r[1], "nombre": r[2], "unidad": r[3], "stock": r[4], "minimo": r[5]} for r in c.fetchall()]
-    contexto = {"solicitudes": solicitudes, "bajos": bajos, "proveedores": _proveedores(c), "materiales": _materiales(c),
-                "pestana": "solicitudes"}
+    contexto = {"solicitudes": solicitudes, "bajos": bajos if ver == "pedir" else [], "proveedores": _proveedores(c),
+                "materiales": _materiales(c), "pestana": "solicitudes", "ver": ver, "cuenta": cuenta}
     conn.close()
     return _plantilla(request, "compras_solicitudes.html", contexto)
 
@@ -196,15 +231,32 @@ async def crear_solicitud(request: Request):
     _permitido(request)
     d = await request.json()
     cantidad = _num(d.get("cantidad"))
-    material_id = int(d.get("material_id") or 0)
+    material_id = int(d.get("material_id") or 0) or None
+    descripcion = re.sub(r"\s+", " ", (d.get("descripcion") or "")).strip()[:200] or None
+    prioridad = d.get("prioridad") if d.get("prioridad") in ("necesaria", "si_se_consigue") else None
     conn, c = _conn()
-    c.execute("SELECT 1 FROM inv_materiales WHERE id = %s", (material_id,))
-    if not c.fetchone():
+    if material_id:
+        c.execute("SELECT 1 FROM inv_materiales WHERE id = %s", (material_id,))
+        if not c.fetchone():
+            conn.close()
+            raise HTTPException(status_code=400, detail="Escoja el material de la lista")
+        descripcion = None
+    elif not descripcion:
         conn.close()
-        raise HTTPException(status_code=400, detail="Escoja el material de la lista")
-    c.execute("""INSERT INTO compras_solicitudes (material_id, cantidad, motivo, solicitado_por) VALUES (%s,%s,%s,%s)""",
-              (material_id, cantidad, (d.get("motivo") or "").strip()[:150] or None, request.session.get("username")))
+        raise HTTPException(status_code=400, detail="Escriba qué se necesita")
+    c.execute("""INSERT INTO compras_solicitudes (material_id, descripcion, cantidad, motivo, prioridad, nota, solicitado_por)
+                 VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+              (material_id, descripcion, cantidad, (d.get("motivo") or "").strip()[:150] or None, prioridad,
+               (d.get("nota") or "").strip()[:300] or None, request.session.get("username")))
     conn.commit()
+    if material_id:
+        c.execute("SELECT nombre FROM inv_materiales WHERE id = %s", (material_id,))
+        descripcion = c.fetchone()[0]
+    motivo = (d.get("motivo") or "").strip()
+    avisar_roles(c, ["compras"], f"🛒 *Nueva solicitud de compra* de {request.session.get('username')}\n"
+                 f"{fmt(cantidad)} × {descripcion}" + (f" · {motivo}" if motivo else "")
+                 + (" · *NECESARIA*" if prioridad == "necesaria" else "") + f"\n{URL_APP}/compras/solicitudes",
+                 excepto=request.session.get("username"))
     conn.close()
     return {"ok": True}
 
@@ -237,9 +289,12 @@ def solicitar_desde_pedido(request: Request, pedido_id: int):
                           AND s.estado <> 'descartada')""", (pedido_id, pedido_id))
     faltan = c.fetchall()
     for material_id, cantidad in faltan:
-        c.execute("""INSERT INTO compras_solicitudes (material_id, cantidad, motivo, pedido_id, solicitado_por)
-                     VALUES (%s,%s,%s,%s,%s)""", (material_id, cantidad, f"Orden {fila[0]}", pedido_id, request.session.get("username")))
+        c.execute("""INSERT INTO compras_solicitudes (material_id, cantidad, motivo, pedido_id, solicitado_por, prioridad)
+                     VALUES (%s,%s,%s,%s,%s,'necesaria')""", (material_id, cantidad, f"Orden {fila[0]}", pedido_id, request.session.get("username")))
     conn.commit()
+    if faltan:
+        avisar_roles(c, ["compras"], f"🛒 *{request.session.get('username')}* pasó a compras {len(faltan)} materiales que no alcanzan "
+                     f"para la orden {fila[0]}.\n{URL_APP}/compras/solicitudes", excepto=request.session.get("username"))
     conn.close()
     return {"ok": True, "cantidad": len(faltan)}
 
@@ -292,12 +347,19 @@ async def crear_oc(request: Request):
     c.execute("INSERT INTO compras_oc (proveedor_id, creado_por) VALUES (%s,%s) RETURNING id", (proveedor_id, request.session.get("username")))
     oc = c.fetchone()[0]
     if ids:
-        c.execute("""SELECT s.material_id, SUM(s.cantidad), MAX(i.precio) FROM compras_solicitudes s JOIN inv_materiales i ON i.id = s.material_id
+        # Los materiales del inventario se suman; lo que es texto (herramientas, dotación) va cada uno en su línea
+        c.execute("""SELECT s.material_id, SUM(s.cantidad), MAX(i.precio), ARRAY_AGG(s.id) FROM compras_solicitudes s
+                     JOIN inv_materiales i ON i.id = s.material_id
                      WHERE s.id = ANY(%s) AND s.estado = 'pendiente' GROUP BY s.material_id""", (ids,))
-        for material_id, cantidad, precio in c.fetchall():
-            c.execute("INSERT INTO compras_oc_lineas (oc_id, material_id, cantidad, precio) VALUES (%s,%s,%s,%s)",
-                      (oc, material_id, cantidad, precio))
-        c.execute("UPDATE compras_solicitudes SET estado = 'en_oc', oc_id = %s WHERE id = ANY(%s) AND estado = 'pendiente'", (oc, ids))
+        grupos = [(m, cant, precio, None, sids) for m, cant, precio, sids in c.fetchall()]
+        c.execute("""SELECT s.descripcion, s.cantidad, s.id FROM compras_solicitudes s
+                     WHERE s.id = ANY(%s) AND s.estado = 'pendiente' AND s.material_id IS NULL ORDER BY s.id""", (ids,))
+        grupos += [(None, cant, None, desc, [sid]) for desc, cant, sid in c.fetchall()]
+        for material_id, cantidad, precio, desc, sids in grupos:
+            c.execute("""INSERT INTO compras_oc_lineas (oc_id, material_id, descripcion, cantidad, precio)
+                         VALUES (%s,%s,%s,%s,%s) RETURNING id""", (oc, material_id, desc, cantidad, precio))
+            c.execute("UPDATE compras_solicitudes SET estado = 'en_oc', oc_id = %s, oc_linea_id = %s WHERE id = ANY(%s)",
+                      (oc, c.fetchone()[0], sids))
     conn.commit()
     conn.close()
     return {"ok": True, "id": oc}
@@ -351,8 +413,9 @@ def ver_oc(request: Request, oc_id: int):
     for r in c.fetchall():
         c.execute("SELECT id, nombre FROM compras_archivos WHERE recepcion_id = %s ORDER BY id", (r[0],))
         archivos = [{"id": a[0], "nombre": a[1]} for a in c.fetchall()]
-        c.execute("""SELECT COALESCE(i.nombre, ''), rl.cantidad, rl.precio, i.unidad FROM compras_recepcion_lineas rl
-                     LEFT JOIN inv_materiales i ON i.id = rl.material_id WHERE rl.recepcion_id = %s""", (r[0],))
+        c.execute("""SELECT COALESCE(i.nombre, ol.descripcion, ''), rl.cantidad, rl.precio, i.unidad FROM compras_recepcion_lineas rl
+                     LEFT JOIN inv_materiales i ON i.id = rl.material_id LEFT JOIN compras_oc_lineas ol ON ol.id = rl.oc_linea_id
+                     WHERE rl.recepcion_id = %s""", (r[0],))
         recepciones.append({"id": r[0], "fecha": r[1].strftime("%d/%m/%Y %H:%M"), "tipo": r[2] or "", "numero": r[3] or "",
                             "factura": r[4] or "", "total": r[5], "avisos": json.loads(r[6]) if r[6] else [],
                             "por": r[7] or "", "nota": r[8] or "", "archivos": archivos,
@@ -399,7 +462,7 @@ async def guardar_linea_oc(request: Request, oc_id: int):
     _solo_borrador(c, oc_id)
     if d.get("id"):
         c.execute("UPDATE compras_oc_lineas SET cantidad = %s, precio = %s WHERE id = %s AND oc_id = %s", (cantidad, precio, int(d["id"]), oc_id))
-    else:
+    elif d.get("material_id"):
         material_id = int(d.get("material_id") or 0)
         c.execute("SELECT precio FROM inv_materiales WHERE id = %s", (material_id,))
         m = c.fetchone()
@@ -408,6 +471,13 @@ async def guardar_linea_oc(request: Request, oc_id: int):
             raise HTTPException(status_code=400, detail="Escoja el material de la lista")
         c.execute("INSERT INTO compras_oc_lineas (oc_id, material_id, cantidad, precio) VALUES (%s,%s,%s,%s)",
                   (oc_id, material_id, cantidad, precio if precio is not None else m[0]))
+    else:
+        desc = re.sub(r"\s+", " ", (d.get("descripcion") or "")).strip()[:200]
+        if not desc:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Escriba qué se va a comprar")
+        c.execute("INSERT INTO compras_oc_lineas (oc_id, descripcion, cantidad, precio) VALUES (%s,%s,%s,%s)",
+                  (oc_id, desc, cantidad, precio))
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -418,11 +488,9 @@ def borrar_linea_oc(request: Request, oc_id: int, lid: int):
     _permitido(request, aprobar=True)
     conn, c = _conn()
     _solo_borrador(c, oc_id)
-    c.execute("SELECT material_id FROM compras_oc_lineas WHERE id = %s AND oc_id = %s", (lid, oc_id))
-    f = c.fetchone()
+    # la solicitud vuelve a quedar pendiente por pedir
+    c.execute("UPDATE compras_solicitudes SET estado = 'pendiente', oc_id = NULL, oc_linea_id = NULL WHERE oc_linea_id = %s", (lid,))
     c.execute("DELETE FROM compras_oc_lineas WHERE id = %s AND oc_id = %s", (lid, oc_id))
-    if f and f[0]:  # la solicitud vuelve a quedar pendiente
-        c.execute("UPDATE compras_solicitudes SET estado = 'pendiente', oc_id = NULL WHERE oc_id = %s AND material_id = %s", (oc_id, f[0]))
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -443,6 +511,9 @@ def aprobar_oc(request: Request, oc_id: int):
     c.execute("UPDATE compras_oc SET estado = 'aprobada', aprobado_por = %s, aprobado = NOW() WHERE id = %s",
               (request.session.get("username"), oc_id))
     conn.commit()
+    llega = f", llega más o menos el {oc['entrega'].strftime('%d/%m')}" if oc["entrega"] else ""
+    avisar_roles(c, ["inventario"], f"📄 *Orden de compra {oc_id}* aprobada a {oc['proveedor']['nombre']} "
+                 f"({len(oc['lineas'])} materiales{llega}). Cuando llegue, regístrela aquí:\n{URL_APP}/compras/ordenes/{oc_id}")
     conn.close()
     return {"ok": True}
 
@@ -456,7 +527,7 @@ def anular_oc(request: Request, oc_id: int):
         conn.close()
         raise HTTPException(status_code=400, detail="Ya llegó material de esta orden: no se puede anular")
     c.execute("UPDATE compras_oc SET estado = 'anulada' WHERE id = %s", (oc_id,))
-    c.execute("UPDATE compras_solicitudes SET estado = 'pendiente', oc_id = NULL WHERE oc_id = %s", (oc_id,))
+    c.execute("UPDATE compras_solicitudes SET estado = 'pendiente', oc_id = NULL, oc_linea_id = NULL WHERE oc_id = %s", (oc_id,))
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -581,6 +652,8 @@ def comparar_factura(c, oc, factura):
                or buscar_material(ln["texto"], [m for m in materiales if m[0] in por_material], {})
                or buscar_material(ln["texto"], materiales, por_nombre))
         ol = por_material.get(mid) if mid else None
+        if not ol:  # herramientas y dotación: se comparan por palabras con la descripción de la orden
+            ol = _parecida(ln["texto"], [l for l in oc["lineas"] if not l["material_id"]])
         ln["material_id"] = mid
         ln["oc_linea_id"] = ol["id"] if ol else None
         if not ol:
@@ -599,6 +672,23 @@ def comparar_factura(c, oc, factura):
         elif f is not None and f < ol["pendiente"]:
             avisos.append(f"{ol['nombre']}: facturan {fmt(f)} de {fmt(ol['pendiente'])} pendientes (llega una parte)")
     return avisos
+
+
+def _palabras(t):
+    return {w for w in re.findall(r"[a-z0-9/]+", limpiar(t).lower()) if len(w) > 1}
+
+
+def _parecida(texto, lineas):
+    """Línea de la OC (de texto libre) que comparte la mayoría de las palabras con el texto de la factura."""
+    p = _palabras(texto)
+    mejor, puntos = None, 0.0
+    for l in lineas:
+        q = _palabras(l["nombre"])
+        if p and q:
+            s = len(p & q) / min(len(p), len(q))
+            if s > puntos:
+                mejor, puntos = l, s
+    return mejor if puntos >= 0.6 else None
 
 
 def _json(o):
@@ -673,12 +763,18 @@ async def recibir(request: Request, oc_id: int, datos: str = Form(...), archivos
     rid = c.fetchone()[0]
     for x in items:
         ol = lineas.get(int(x["linea_id"]))
-        if not ol or not ol["material_id"]:
+        if not ol:
             conn.rollback()
             conn.close()
             raise HTTPException(status_code=400, detail="Un material no es de esta orden")
         cant = _num(x.get("cantidad"))
         precio = _num(x["precio"], "precio", positivo=False) if str(x.get("precio") or "").strip() else ol["precio"]
+        if not ol["material_id"]:  # herramienta o dotación: no es del inventario, solo se marca lo que llegó
+            c.execute("UPDATE compras_oc_lineas SET recibido = recibido + %s, precio = COALESCE(%s, precio) WHERE id = %s",
+                      (cant, precio, ol["id"]))
+            c.execute("INSERT INTO compras_recepcion_lineas (recepcion_id, oc_linea_id, cantidad, precio) VALUES (%s,%s,%s,%s)",
+                      (rid, ol["id"], cant, precio))
+            continue
         c.execute("SELECT stock FROM inv_materiales WHERE id = %s FOR UPDATE", (ol["material_id"],))
         nuevo = c.fetchone()[0] + cant
         c.execute("""INSERT INTO inv_movimientos (material_id, tipo, cantidad, stock_despues, precio, destino, nota, usuario)
@@ -703,6 +799,12 @@ async def recibir(request: Request, oc_id: int, datos: str = Form(...), archivos
     faltan = c.fetchone()[0]
     c.execute("UPDATE compras_oc SET estado = %s WHERE id = %s", ("parcial" if faltan else "recibida", oc_id))
     conn.commit()
+    c.execute("SELECT DISTINCT solicitado_por FROM compras_solicitudes WHERE oc_id = %s AND solicitado_por IS NOT NULL", (oc_id,))
+    solicitantes = [r[0] for r in c.fetchall()]
+    nombres = ", ".join(lineas[int(x["linea_id"])]["nombre"] for x in items[:4]) + ("…" if len(items) > 4 else "")
+    avisar_roles(c, ["compras"], f"📥 *Llegó material* de la orden de compra {oc_id} ({oc['proveedor']['nombre']}): {nombres}"
+                 + (" · falta una parte" if faltan else " · completa") + f"\n{URL_APP}/compras/ordenes/{oc_id}",
+                 excepto=usuario, usuarios=solicitantes)
     conn.close()
     return {"ok": True}
 
@@ -752,3 +854,61 @@ def descargar_archivo(request: Request, aid: int):
     return Response(bytes(f[2]), media_type=f[1] or "application/octet-stream",
                     headers={"Content-Disposition": f'{modo}; filename="{nombre}"', "X-Content-Type-Options": "nosniff",
                              "Content-Security-Policy": "sandbox"})
+
+
+# ===================== Excel con el formato de siempre =====================
+
+@router.get("/compras/solicitudes/excel")
+def solicitudes_excel(request: Request, desde: str = "", hasta: str = ""):
+    """Las solicitudes en el formato «Solicitud de materiales, equipos, herramientas y dotación» con los colores de estado."""
+    _permitido(request)
+    from datetime import date, timedelta
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    try:
+        d1 = date.fromisoformat(desde) if desde else date.today() - timedelta(days=30)
+        d2 = date.fromisoformat(hasta) if hasta else date.today()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fecha no válida")
+    conn, c = _conn()
+    filas = _solicitudes(c, "s.creado::date BETWEEN %s AND %s OR s.estado = 'pendiente'", (d1, d2))
+    conn.close()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Solicitudes"
+    verde = "2D6A2E"
+    ws.merge_cells("A1:H1")
+    ws["A1"] = "SOLICITUD DE MATERIALES, EQUIPOS, HERRAMIENTAS Y DOTACION"
+    ws["A1"].font = Font(bold=True, size=14, color=verde)
+    ws["A2"] = f"Del {d1.strftime('%d/%m/%Y')} al {d2.strftime('%d/%m/%Y')} (y todo lo pendiente por pedir)"
+    colores = {"pedir": "FFFF0000", "borrador": "FFFF0000", "llegar": "FFFFC000", "llego": "FF00B050"}
+    ws["J2"], ws["J3"], ws["J4"] = "Pendiente por pedir", "Pendiente por llegar", "Llegó"
+    for celda, col in (("I2", colores["pedir"]), ("I3", colores["llegar"]), ("I4", colores["llego"])):
+        ws[celda].fill = PatternFill("solid", fgColor=col)
+    encabezados = ["NOMBRE SOLICITANTE", "HERRAMIENTA O MATERIAL REQUERIDO", "FECHA", "CANTIDAD SOLICITADA", "OBSERVACION",
+                   "ESTADO", "PRECIO UNITARIO (SIN IVA)", "NOTAS PARA KARINA"]
+    borde = Border(*(Side(style="thin", color="BBBBBB"),) * 4)
+    for i, t in enumerate(encabezados, 1):
+        x = ws.cell(6, i, t)
+        x.font, x.fill, x.border = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor=verde), borde
+        x.alignment = Alignment(wrap_text=True, vertical="center")
+    for n, s in enumerate(sorted(filas, key=lambda s: s["creado"]), 7):
+        prioridad = {"necesaria": "NECESARIA", "si_se_consigue": "Si no se consigue no pasa nada"}.get(s["prioridad"], "")
+        estado = s["estado_txt"] + (f" · OC {s['oc_id']} {s['proveedor']}" if s["oc_id"] else "")
+        valores = [s["por"], s["nombre"], s["creado"].date(), float(s["cantidad"]), s["motivo"], estado,
+                   float(s["precio"]) if s["precio"] is not None else None, " · ".join(x for x in (prioridad, s["nota"]) if x)]
+        for i, v in enumerate(valores, 1):
+            x = ws.cell(n, i, v)
+            x.border = borde
+            x.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.cell(n, 3).number_format = "DD/MM/YYYY"
+        ws.cell(n, 7).number_format = '"$"#,##0'
+        ws.cell(n, 6).fill = PatternFill("solid", fgColor=colores[s["estado"]])
+    for col, ancho in zip("ABCDEFGH", (22, 48, 12, 12, 30, 30, 16, 36)):
+        ws.column_dimensions[col].width = ancho
+    ws.freeze_panes = "A7"
+    salida = io.BytesIO()
+    wb.save(salida)
+    nombre = f"Solicitud de materiales {d1.strftime('%d-%m-%Y')} a {d2.strftime('%d-%m-%Y')}.xlsx"
+    return Response(salida.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})

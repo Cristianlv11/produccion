@@ -36,7 +36,7 @@
   <div class="tabla">
     {% for l in oc.lineas %}
     <div class="fila linea" data-id="{{ l.id }}" style="grid-template-columns: 1fr auto auto {{ 'auto' if borrador and puede_aprobar else '' }}">
-      <span><b>{{ l.nombre }}</b><small>{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}{% if not borrador %} · llegó {{ fmt(l.recibido) }} de {{ fmt(l.cantidad) }}{% endif %}</small></span>
+      <span><b>{{ l.nombre }}</b><small>{% if l.material_id %}{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}{% else %}No es del inventario{% endif %}{% if not borrador %} · llegó {{ fmt(l.recibido) }} de {{ fmt(l.cantidad) }}{% endif %}</small></span>
       {% if borrador and puede_aprobar %}
       <label style="text-align:right"><small>Cantidad</small><input class="num cant" inputmode="decimal" value="{{ fmt(l.cantidad)|replace('.', '') }}"></label>
       <label style="text-align:right"><small>Precio und</small><input class="num precio" inputmode="decimal" value="{{ fmt(l.precio)|replace('.', '') if l.precio is not none else '' }}" style="width:120px"></label>
@@ -52,7 +52,7 @@
 
   {% if borrador and puede_aprobar %}
   <div class="barra-acc">
-    <input id="nuevoMat" list="dlMat" class="inv-btn" style="flex:1; min-width:240px" placeholder="＋ Agregar otro material (escriba para buscar)">
+    <input id="nuevoMat" list="dlMat" class="inv-btn" style="flex:1; min-width:240px" placeholder="＋ Agregar otra cosa (del inventario o escrita)">
     <datalist id="dlMat">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}">{% endfor %}</datalist>
     <input id="nuevoCant" class="num" placeholder="Cant.">
     <button class="inv-btn suave" id="btnAgregar">Agregar</button>
@@ -124,8 +124,9 @@
   const ag = $('btnAgregar');
   if (ag) ag.onclick = async () => {
     const o = [...document.querySelectorAll('#dlMat option')].find(x => x.value === $('nuevoMat').value);
-    if (!o) return err('Escoja el material de la lista que aparece al escribir');
-    const r = await invPost('/compras/ordenes/{{ oc.id }}/linea', { material_id: o.dataset.id, cantidad: $('nuevoCant').value });
+    if (!$('nuevoMat').value.trim()) return err('Escriba qué va a agregar');
+    const r = await invPost('/compras/ordenes/{{ oc.id }}/linea', o ? { material_id: o.dataset.id, cantidad: $('nuevoCant').value }
+                                                                  : { descripcion: $('nuevoMat').value, cantidad: $('nuevoCant').value });
     if (r.ok) location.reload(); else err(r.error);
   };
   document.querySelectorAll('.adjuntar').forEach(inp => inp.onchange = async () => {
