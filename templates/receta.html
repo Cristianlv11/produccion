@@ -30,6 +30,7 @@
          data-actividad="{{ l.actividad_id or '' }}" data-cantidad="{{ l.cantidad }}" data-desc="{{ l.descripcion }}"
          data-nombre="{{ (l.codigo ~ ' · ' ~ l.material) if l.material_id else '' }}" data-nota="{{ l.nota }}">
       <div class="lin-mat">
+        {% if g.clave == 'sin' %}<label class="marca-lin"><input type="checkbox" class="marcaSin" value="{{ l.id }}"> marcar</label>{% endif %}
         {% if l.material_id %}<b>{{ l.material }}</b><small>{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}</small>
         {% else %}<b>⚠ {{ l.descripcion }}</b><small>Del Excel de balanceo · falta enlazarlo al material del inventario</small>{% endif %}
         {% if l.tercerizado %}<span class="chip azul">Tercerizado</span>{% endif %}
@@ -43,6 +44,15 @@
       </div>
     </div>
     {% endfor %}
+    {% if g.clave == 'sin' and g.lineas %}
+    <div class="asignar">
+      <button type="button" class="inv-btn suave" id="marcarTodo">Marcar todos</button>
+      <select id="asigAct" class="inv-btn"><option value="">— Pasar lo marcado a la actividad… —</option>
+        {% for a in actividades %}<option value="{{ a.id }}">{{ a.nombre }} · {{ a.proceso }}</option>{% endfor %}</select>
+      <button type="button" class="inv-btn primario" id="btnAsignar">Asignar</button>
+    </div>
+    <small style="color:var(--inv-gris)">Si un material se gasta en varias actividades, use ✏️ o «Enlazar» y repártalo.</small>
+    {% endif %}
   </section>
   {% endif %}{% endfor %}
 </div>
@@ -54,13 +64,18 @@
     <label>Material del inventario
       <input id="linMaterial" list="dlMateriales" placeholder="Escriba para buscar (ej.: tornillo 3/8)" autocomplete="off"></label>
     <datalist id="dlMateriales">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}" data-unidad="{{ m.unidad }}">{% endfor %}</datalist>
-    <div class="fila2">
-      <label>Cantidad por unidad<input id="linCant" class="grande" inputmode="decimal" required></label>
-      <label>Unidad<input id="linUnidad" disabled></label>
-    </div>
-    <label>¿En qué actividad se gasta?
-      <select id="linActividad"><option value="">— Sin actividad (todavía no sé) —</option>
-        {% for a in actividades %}<option value="{{ a.id }}">{{ a.proceso }} › {{ a.nombre }}</option>{% endfor %}</select></label>
+    <div class="partes-titulo"><b>¿En qué actividad se gasta y cuánto?</b> <small>por unidad de producto · <span id="linUnidad"></span></small></div>
+    <div id="partes"></div>
+    <template id="tplParte">
+      <div class="parte">
+        <select class="pAct"><option value="">— Sin actividad (todavía no sé) —</option>
+          {% for a in actividades %}<option value="{{ a.id }}">{{ a.nombre }} · {{ a.proceso }}</option>{% endfor %}</select>
+        <input class="pCant grande" inputmode="decimal" placeholder="Cant." required>
+        <button type="button" class="inv-btn suave pQuitar" aria-label="Quitar">✕</button>
+      </div>
+    </template>
+    <button type="button" class="inv-btn suave" id="btnRepartir">＋ Se gasta también en otra actividad</button>
+    <small id="linTotal" style="color:var(--inv-gris)"></small>
     <label style="grid-template-columns:auto 1fr; display:flex; gap:10px; align-items:center"><input type="checkbox" id="linTerc" style="width:22px; min-height:22px"> Es tercerizado (fundición, mecanizado…)</label>
     <label>Nota (opcional)<input id="linNota" placeholder="Ej.: 0,3 de lámina por máquina"></label>
     <div class="error" id="linError"></div>
@@ -84,6 +99,14 @@
   .lin-acc { display: flex; gap: 6px; } .lin-acc .inv-btn { min-height: 40px; padding: 0 12px; }
   .chip { padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: .75rem; justify-self: start; }
   .chip.azul { background: #e0e7ff; color: #3730a3; }
+  .marca-lin { display: inline-flex; gap: 6px; align-items: center; font-size: .8rem; color: var(--inv-gris); }
+  .marca-lin input { width: 20px; height: 20px; }
+  .asignar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 0 6px; border-top: 1px solid #eef2ea; }
+  .asignar select { flex: 1; min-width: 220px; }
+  .partes-titulo small { color: var(--inv-gris); }
+  .parte { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 8px; margin-bottom: 8px; }
+  .parte select, .parte input { min-height: 48px; }
+  .parte:only-child .pQuitar { visibility: hidden; }
   @media (max-width: 760px) { .linea { grid-template-columns: 1fr auto; } .lin-acc { grid-column: 1 / -1; } .lin-acc .btnEditar { flex: 1; } }
 </style>
 <script>
@@ -94,9 +117,26 @@
   let linea = null;
   function materialElegido() {
     const o = opciones.find(x => x.value === $('linMaterial').value);
-    $('linUnidad').value = o ? o.dataset.unidad : '';
+    $('linUnidad').textContent = o ? o.dataset.unidad : '';
     return o ? o.dataset.id : '';
   }
+  const num = t => parseFloat(String(t || '').replace(',', '.')) || 0;
+  function total() {
+    const filas = [...document.querySelectorAll('#partes .parte')];
+    const t = filas.reduce((s, f) => s + num(f.querySelector('.pCant').value), 0);
+    $('linTotal').textContent = filas.length > 1 ? 'Total por unidad: ' + String(Math.round(t * 1000) / 1000).replace('.', ',') : '';
+  }
+  function agregarParte(act, cant) {
+    const f = $('tplParte').content.firstElementChild.cloneNode(true);
+    f.querySelector('.pAct').value = act || '';
+    f.querySelector('.pCant').value = cant || '';
+    f.querySelector('.pCant').addEventListener('input', total);
+    f.querySelector('.pQuitar').onclick = () => { f.remove(); total(); };
+    $('partes').appendChild(f);
+    total();
+    return f;
+  }
+  $('btnRepartir').onclick = () => agregarParte('', '').querySelector('.pAct').focus();
   $('linMaterial').addEventListener('input', materialElegido);
   function abrir(l) {
     linea = l;
@@ -105,15 +145,15 @@
     // Para enlazar se sugiere la búsqueda con las primeras palabras y medidas de la descripción
     $('linMaterial').value = l ? (l.dataset.nombre || '') : '';
     if (l && !l.dataset.material) $('linMaterial').placeholder = 'Ej.: ' + l.dataset.desc.split(/\s+/).slice(0, 3).join(' ').toLowerCase();
-    $('linCant').value = l ? l.dataset.cantidad.replace(/\.0+$/, '') : '';
-    $('linActividad').value = l ? l.dataset.actividad : '';
+    $('partes').innerHTML = '';
+    agregarParte(l ? l.dataset.actividad : '', l ? l.dataset.cantidad.replace(/\.0+$/, '').replace('.', ',') : '');
     $('linNota').value = l ? l.dataset.nota : '';
     $('linTerc').checked = false;
     $('linTerc').closest('label').style.display = l ? 'none' : 'flex';
     $('linError').textContent = '';
     materialElegido();
     dlg.showModal();
-    (l && l.dataset.material ? $('linCant') : $('linMaterial')).focus();
+    (l && l.dataset.material ? document.querySelector('#partes .pCant') : $('linMaterial')).focus();
   }
   $('btnAgregar').onclick = () => abrir(null);
   document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(b.closest('.linea')));
@@ -122,12 +162,23 @@
     e.preventDefault();
     const material_id = materialElegido();
     if ($('linMaterial').value && !material_id) { $('linError').textContent = 'Escoja el material de la lista que aparece al escribir'; return; }
+    const partes = [...document.querySelectorAll('#partes .parte')].map(f => ({ actividad_id: f.querySelector('.pAct').value, cantidad: f.querySelector('.pCant').value }));
     const r = await invPost('/inventario/recetas/linea', {
-      id: linea ? linea.dataset.id : null, maquina_id: {{ maquina_id }}, material_id, cantidad: $('linCant').value,
-      actividad_id: $('linActividad').value, tercerizado: $('linTerc').checked, nota: $('linNota').value,
+      id: linea ? linea.dataset.id : null, maquina_id: {{ maquina_id }}, material_id, partes,
+      tercerizado: $('linTerc').checked, nota: $('linNota').value,
     });
     if (r.ok) location.reload(); else $('linError').textContent = r.error;
   });
+  const mt = $('marcarTodo');
+  if (mt) mt.onclick = () => { const cs = [...document.querySelectorAll('.marcaSin')]; const v = cs.some(c => !c.checked); cs.forEach(c => c.checked = v); };
+  const ba = $('btnAsignar');
+  if (ba) ba.onclick = async () => {
+    const lineas = [...document.querySelectorAll('.marcaSin:checked')].map(c => c.value);
+    if (!lineas.length) return alert('Marque los materiales');
+    if (!$('asigAct').value) return alert('Escoja la actividad');
+    const r = await invPost('/inventario/recetas/{{ maquina_id }}/asignar', { lineas, actividad_id: $('asigAct').value });
+    if (r.ok) location.reload(); else alert(r.error);
+  };
   document.querySelectorAll('.btnBorrar').forEach(b => b.onclick = async () => {
     const l = b.closest('.linea');
     if (!confirm('¿Quitar este material de la receta?')) return;

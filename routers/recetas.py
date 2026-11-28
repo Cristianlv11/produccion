@@ -112,30 +112,49 @@ async def guardar_linea(request: Request):
     """Crea o edita una línea: material, cantidad por unidad de producto y actividad donde se gasta."""
     _permitido(request)
     d = await request.json()
-    cantidad = _num(d.get("cantidad"), "cantidad")
+    maquina_id = int(d["maquina_id"])
     material_id = int(d["material_id"]) if str(d.get("material_id") or "").strip() else None
-    actividad_id = int(d["actividad_id"]) if str(d.get("actividad_id") or "").strip() else None
+    nota = (d.get("nota") or "").strip()[:200] or None
+    # Un material se puede repartir entre varias actividades (p. ej. 4 arandelas en subensamble y 4 en ensamble):
+    # «partes» = [{actividad_id, cantidad}]; cada parte queda como una línea de la receta
+    partes = d.get("partes") or [{"actividad_id": d.get("actividad_id"), "cantidad": d.get("cantidad")}]
+    partes = [{"actividad_id": int(p["actividad_id"]) if str(p.get("actividad_id") or "").strip() else None,
+               "cantidad": _num(p.get("cantidad"), "cantidad")} for p in partes]
+    if not partes:
+        raise HTTPException(status_code=400, detail="Escriba la cantidad")
     conn = db()
     c = conn.cursor()
     asegurar_schema_recetas(c)
-    if actividad_id:
-        c.execute("""SELECT 1 FROM actividades a JOIN procesos p ON p.id = a.proceso_id WHERE a.id = %s AND p.maquina_id = %s""",
-                  (actividad_id, int(d["maquina_id"])))
-        if not c.fetchone():
-            conn.close()
-            raise HTTPException(status_code=400, detail="Esa actividad no es de este producto")
+    for p in partes:
+        if p["actividad_id"]:
+            c.execute("""SELECT 1 FROM actividades a JOIN procesos p ON p.id = a.proceso_id WHERE a.id = %s AND p.maquina_id = %s""",
+                      (p["actividad_id"], maquina_id))
+            if not c.fetchone():
+                conn.close()
+                raise HTTPException(status_code=400, detail="Esa actividad no es de este producto")
+    extra = partes
     if d.get("id"):
+        c.execute("SELECT descripcion, tercerizado, precio_ref, origen FROM recetas_lineas WHERE id = %s AND maquina_id = %s",
+                  (int(d["id"]), maquina_id))
+        base = c.fetchone()
+        if not base:
+            conn.close()
+            raise HTTPException(status_code=404, detail="Esa línea ya no existe")
         c.execute("""UPDATE recetas_lineas SET material_id = COALESCE(%s, material_id), actividad_id = %s, cantidad = %s,
-                     nota = %s WHERE id = %s""",
-                  (material_id, actividad_id, cantidad, (d.get("nota") or "").strip()[:200] or None, int(d["id"])))
+                     nota = %s WHERE id = %s""", (material_id, partes[0]["actividad_id"], partes[0]["cantidad"], nota, int(d["id"])))
+        c.execute("SELECT material_id FROM recetas_lineas WHERE id = %s", (int(d["id"]),))
+        material_id = c.fetchone()[0]
+        descripcion, tercerizado, precio_ref, origen = base
+        extra = partes[1:]
     else:
         if not material_id:
             conn.close()
             raise HTTPException(status_code=400, detail="Escoja el material")
-        c.execute("""INSERT INTO recetas_lineas (maquina_id, actividad_id, material_id, cantidad, tercerizado, origen, nota)
-                     VALUES (%s,%s,%s,%s,%s,'manual',%s)""",
-                  (int(d["maquina_id"]), actividad_id, material_id, cantidad, bool(d.get("tercerizado")),
-                   (d.get("nota") or "").strip()[:200] or None))
+        descripcion, tercerizado, precio_ref, origen = None, bool(d.get("tercerizado")), None, "manual"
+    for p in extra:
+        c.execute("""INSERT INTO recetas_lineas (maquina_id, actividad_id, material_id, descripcion, cantidad, tercerizado, precio_ref, origen, nota)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                  (maquina_id, p["actividad_id"], material_id, descripcion, p["cantidad"], tercerizado, precio_ref, origen, nota))
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -150,3 +169,26 @@ def borrar_linea(request: Request, linea_id: int):
     conn.commit()
     conn.close()
     return {"ok": True}
+
+
+@router.post("/inventario/recetas/{maquina_id}/asignar")
+async def asignar_actividad(request: Request, maquina_id: int):
+    """Asigna de una vez varias líneas a la misma actividad (p. ej. toda la tornillería a Ensamble)."""
+    _permitido(request)
+    d = await request.json()
+    ids = [int(x) for x in d.get("lineas") or []]
+    actividad_id = int(d.get("actividad_id") or 0)
+    if not ids or not actividad_id:
+        raise HTTPException(status_code=400, detail="Marque los materiales y escoja la actividad")
+    conn = db()
+    c = conn.cursor()
+    c.execute("""SELECT 1 FROM actividades a JOIN procesos p ON p.id = a.proceso_id WHERE a.id = %s AND p.maquina_id = %s""",
+              (actividad_id, maquina_id))
+    if not c.fetchone():
+        conn.close()
+        raise HTTPException(status_code=400, detail="Esa actividad no es de este producto")
+    c.execute("UPDATE recetas_lineas SET actividad_id = %s WHERE id = ANY(%s) AND maquina_id = %s", (actividad_id, ids, maquina_id))
+    n = c.rowcount
+    conn.commit()
+    conn.close()
+    return {"ok": True, "cantidad": n}
