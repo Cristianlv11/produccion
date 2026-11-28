@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🧾 Recetas de materiales</h1>
+      <p class="inv-sub">Qué materiales lleva cada producto, cuánto por unidad y en qué actividad se gastan.
+        Con esto, al registrar la producción, el inventario se descontará solo.</p>
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <div class="inv-lista">
+    {% for p in productos %}
+    <a class="inv-mat receta-card" href="/inventario/recetas/{{ p.id }}">
+      <div class="inv-mat-nombre">{{ p.nombre }}</div>
+      {% if p.lineas %}
+      <div class="inv-mat-stock"><b>{{ p.lineas }}</b><span class="unidad">materiales</span>
+        <span class="extra">{{ pesos(p.costo) }}<br>por unidad</span></div>
+      <div class="avisos">
+        {% if p.sin_material %}<span class="chip ambar">⚠ {{ p.sin_material }} sin enlazar al inventario</span>{% endif %}
+        {% if p.sin_actividad %}<span class="chip azul">◷ {{ p.sin_actividad }} sin actividad</span>{% endif %}
+        {% if not p.sin_material and not p.sin_actividad %}<span class="chip verde">✓ Completa</span>{% endif %}
+      </div>
+      {% else %}
+      <div class="inv-mat-nota">Sin receta todavía. Toque para agregar los materiales.</div>
+      {% endif %}
+    </a>
+    {% endfor %}
+  </div>
+</div>
+<style>
+  .receta-card { text-decoration: none; color: inherit; }
+  .receta-card:hover { border-color: var(--inv-verde); }
+  .avisos { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: .8rem; }
+  .chip.verde { background: #dcfce7; color: #166534; } .chip.ambar { background: #fef3c7; color: #92400e; } .chip.azul { background: #e0e7ff; color: #3730a3; }
+</style>
+{% endblock %}

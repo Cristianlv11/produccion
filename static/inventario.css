@@ -26,9 +26,9 @@
   .inv { font-size: 16px; }
   .inv h1 { font-size: 1.45rem; }
   .inv-tabs { display: none; }
-  .inv-abajo { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+  .inv-abajo { display: flex; overflow-x: auto; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
     background: #fff; border-top: 1px solid var(--inv-borde); box-shadow: 0 -6px 20px rgba(0,0,0,.08); padding-bottom: env(safe-area-inset-bottom); }
-  .inv-abajo a { display: grid; justify-items: center; gap: 2px; padding: 8px 2px 10px; text-decoration: none; color: var(--inv-gris);
+  .inv-abajo a { flex: 1 0 84px; display: grid; justify-items: center; gap: 2px; padding: 8px 2px 10px; white-space: nowrap; text-decoration: none; color: var(--inv-gris);
     font-size: .78rem; font-weight: 700; }
   .inv-abajo a span { font-size: 1.4rem; line-height: 1; }
   .inv-abajo a.activo { color: var(--inv-verde); }

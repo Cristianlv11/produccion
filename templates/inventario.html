@@ -53,7 +53,8 @@
         data-id="{{ m.id }}" data-nombre="{{ m.nombre }}" data-cat="{{ m.categoria }}" data-codigo="{{ m.codigo }}"
         data-unidad="{{ m.unidad }}" data-precio="{{ m.precio if m.precio is not none else '' }}"
         data-minimo="{{ m.minimo if m.minimo is not none else '' }}" data-ubicacion="{{ m.ubicacion }}" data-nota="{{ m.nota }}"
-        data-stock="{{ m.stock }}" data-alerta="{{ 1 if (m.negativo or m.bajo) else 0 }}" data-peso="{{ m.peso if m.peso is not none else '' }}">
+        data-stock="{{ m.stock }}" data-alerta="{{ 1 if (m.negativo or m.bajo) else 0 }}" data-peso="{{ m.peso if m.peso is not none else '' }}"
+        data-familia="{{ m.familia }}" data-atributos='{{ m.atributos|tojson }}' data-anterior="{{ m.anterior }}">
       <div class="inv-mat-top"><span>{{ iconos.get(m.categoria, '📦') }} {{ m.categoria }}</span><span class="cod">{{ m.codigo }}</span></div>
       <div>
         <div class="inv-mat-nombre">{{ m.nombre }}</div>
@@ -118,7 +119,12 @@
 <dialog class="inv-dialog" id="dlgMat">
   <form method="dialog" id="formMat">
     <h2 id="matTitulo">Material nuevo</h2>
-    <label>Nombre<input id="matNombre" required></label>
+    <label>Familia (nombre estándar)
+      <select id="matFamilia"><option value="">— Sin familia: escribo el nombre —</option>
+        {% for f in familias %}<option value="{{ f }}">{{ f|capitalize }}</option>{% endfor %}</select></label>
+    <div id="matCampos" class="fila2" style="grid-template-columns: repeat(auto-fill, minmax(140px, 1fr))"></div>
+    <label><span id="matNombreLbl">Nombre</span><input id="matNombre" required></label>
+    <small id="matAnterior" style="color:#5d6b59; margin-top:-8px"></small>
     <div class="fila2">
       <label>Categoría<select id="matCat">{% for cat in lista_categorias %}<option>{{ cat }}</option>{% endfor %}</select></label>
       <label>Unidad<input id="matUnidad" list="unidades" value="und"></label>
@@ -292,12 +298,57 @@
 
   // ---- Material nuevo / editar ----
   const dlgMat = $('dlgMat');
-  let editando = null;
+  let editando = null, forzarMat = false;
+  const FAM = {{ familias|tojson }};
+  const FEMENINAS = ["TUERCA", "ARANDELA", "GUASA", "LAMINA", "CHUMACERA", "POLEA", "CORREA", "PINTURA", "BROCA", "PLATINA"];
+  const FEM = { GALVANIZADO: "GALVANIZADA", ZINCADO: "ZINCADA", NEGRO: "NEGRA", PAVONADO: "PAVONADA" };
+  const limpiarV = v => (v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  function atributosForm() {
+    const a = {};
+    $('matCampos').querySelectorAll('input').forEach(i => { if (i.value.trim()) a[i.dataset.clave] = i.value; });
+    return a;
+  }
+  function nombreEstandar() {  // igual que armar_nombre del servidor
+    const f = $('matFamilia').value, a = atributosForm(), partes = [f];
+    for (const c of FAM[f].campos) {
+      let v = limpiarV(a[c.clave]);
+      if (FEMENINAS.includes(f)) v = FEM[v] || v;
+      if (v) partes.push(c.formato.replace('{v}', v));
+    }
+    $('matNombre').value = partes.join(' ');
+  }
+  function pintarCampos(valores) {
+    const f = $('matFamilia').value;
+    $('matCampos').innerHTML = '';
+    $('matNombre').readOnly = !!f;
+    $('matNombreLbl').textContent = f ? 'Nombre (se arma solo)' : 'Nombre';
+    $('matCat').disabled = !!f;
+    if (!f) return;
+    $('matCat').value = FAM[f].categoria;
+    for (const c of FAM[f].campos) {
+      const l = document.createElement('label');
+      l.innerHTML = c.etiqueta + (c.obligatorio ? ' *' : '') + `<input data-clave="${c.clave}" list="dl-${c.clave}-${f}" autocomplete="off" style="text-transform:uppercase">`
+        + `<datalist id="dl-${c.clave}-${f}">${c.opciones.map(o => `<option value="${o.replace(/"/g, '&quot;')}">`).join('')}</datalist>`;
+      const inp = l.querySelector('input');
+      inp.value = (valores || {})[c.clave] || '';
+      inp.addEventListener('input', nombreEstandar);
+      $('matCampos').appendChild(l);
+    }
+    nombreEstandar();
+  }
+  $('matFamilia').addEventListener('change', () => pintarCampos({}));
   function abrirMaterial(t) {
     editando = t;
     $('matTitulo').textContent = t ? 'Editar material' : 'Material nuevo';
     $('matNombre').value = t ? t.dataset.nombre : '';
     $('matCat').value = t ? t.dataset.cat : (cat || 'Otros');
+    forzarMat = false;
+    $('matFamilia').value = t ? (t.dataset.familia || '') : '';
+    let attrs = {};
+    try { attrs = t ? JSON.parse(t.dataset.atributos || '{}') || {} : {}; } catch (e) {}
+    pintarCampos(attrs);
+    if (t && !t.dataset.familia) $('matNombre').value = t.dataset.nombre;
+    $('matAnterior').textContent = t && t.dataset.anterior ? 'Antes se llamaba: ' + t.dataset.anterior : '';
     $('matUnidad').value = t ? t.dataset.unidad : 'und';
     $('matPrecio').value = t ? t.dataset.precio : '';
     $('matMinimo').value = t ? t.dataset.minimo : '';
@@ -323,10 +374,12 @@
     const r = await invPost('/inventario/material', {
       id: editando ? editando.dataset.id : null,
       nombre: $('matNombre').value, categoria: $('matCat').value, unidad: $('matUnidad').value,
+      familia: $('matFamilia').value, atributos: atributosForm(), forzar: forzarMat,
       precio: $('matPrecio').value, minimo: $('matMinimo').value, stock: $('matStock').value,
       ubicacion: $('matUbicacion').value, nota: $('matNota').value,
       peso: ($('matPeso').value.match(/[\d.,]+/) || [''])[0].replace(/\.(?=\d{3})/g, '').replace(',', '.'),
     });
+    if (r.estado === 409) { forzarMat = true; $('matError').textContent = r.error + ' Toque Guardar otra vez para confirmar.'; return; }
     if (r.ok) location.reload(); else $('matError').textContent = r.error;
   });
 })();

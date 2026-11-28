@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <a class="volver" href="/inventario/recetas">&larr; Recetas</a>
+      <h1>🧾 {{ producto }}</h1>
+      <p class="inv-sub">Materiales para <b>una unidad</b>. Ponga cada material en la actividad donde se gasta; así se descuenta al registrar esa actividad.</p>
+    </div>
+    <div class="inv-acciones"><button class="inv-btn primario" id="btnAgregar">＋ Agregar material</button></div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <div class="inv-resumen">
+    <div class="inv-dato"><small>Materiales</small><b>{{ lineas|length }}</b></div>
+    <div class="inv-dato"><small>Costo materiales por unidad</small><b>{{ pesos(total) }}</b></div>
+    <div class="inv-dato"><small>Tercerizados por unidad</small><b>{{ pesos(total_terc) }}</b></div>
+    <div class="inv-dato {{ 'aviso' if sin_material else '' }}"><small>Sin enlazar al inventario</small><b>{{ sin_material }}</b></div>
+    <div class="inv-dato {{ 'aviso' if sin_actividad else '' }}"><small>Sin actividad</small><b>{{ sin_actividad }}</b></div>
+  </div>
+
+  {% for g in grupos %}{% if g.lineas or g.clave == 'sin' and lineas|length == 0 %}
+  <section class="grupo {{ 'sin' if g.clave == 'sin' else '' }}">
+    <h2>{% if g.clave == 'sin' %}◷ {{ g.titulo }}{% else %}<small>{{ g.proceso }} ›</small> {{ g.titulo }}{% endif %}</h2>
+    {% if g.clave == 'sin' and lineas|length == 0 %}<p class="inv-sub">Esta receta está vacía. Toque «＋ Agregar material».</p>{% endif %}
+    {% for l in g.lineas %}
+    <div class="linea {{ 'sinmat' if not l.material_id else '' }}" data-id="{{ l.id }}" data-material="{{ l.material_id or '' }}"
+         data-actividad="{{ l.actividad_id or '' }}" data-cantidad="{{ l.cantidad }}" data-desc="{{ l.descripcion }}"
+         data-nombre="{{ (l.codigo ~ ' · ' ~ l.material) if l.material_id else '' }}" data-nota="{{ l.nota }}">
+      <div class="lin-mat">
+        {% if l.material_id %}<b>{{ l.material }}</b><small>{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}</small>
+        {% else %}<b>⚠ {{ l.descripcion }}</b><small>Del Excel de balanceo · falta enlazarlo al material del inventario</small>{% endif %}
+        {% if l.tercerizado %}<span class="chip azul">Tercerizado</span>{% endif %}
+        {% if l.nota %}<small>{{ l.nota }}</small>{% endif %}
+      </div>
+      <div class="lin-cant"><b>{{ fmt(l.cantidad) }}</b> <small>{{ l.unidad if l.material_id else 'und' }}</small>
+        {% if l.costo is not none %}<small class="costo">{{ pesos(l.costo) }}</small>{% endif %}</div>
+      <div class="lin-acc">
+        <button class="inv-btn {{ 'primario' if not l.material_id else 'suave' }} btnEditar" type="button">{{ 'Enlazar' if not l.material_id else '✏️' }}</button>
+        <button class="inv-btn suave btnBorrar" type="button" aria-label="Quitar" style="color:#b91c1c">🗑️</button>
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}{% endfor %}
+</div>
+
+<dialog class="inv-dialog" id="dlgLinea">
+  <form method="dialog" id="formLinea">
+    <h2 id="linTitulo">Agregar material</h2>
+    <p class="sub" id="linDesc"></p>
+    <label>Material del inventario
+      <input id="linMaterial" list="dlMateriales" placeholder="Escriba para buscar (ej.: tornillo 3/8)" autocomplete="off"></label>
+    <datalist id="dlMateriales">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}" data-unidad="{{ m.unidad }}">{% endfor %}</datalist>
+    <div class="fila2">
+      <label>Cantidad por unidad<input id="linCant" class="grande" inputmode="decimal" required></label>
+      <label>Unidad<input id="linUnidad" disabled></label>
+    </div>
+    <label>¿En qué actividad se gasta?
+      <select id="linActividad"><option value="">— Sin actividad (todavía no sé) —</option>
+        {% for a in actividades %}<option value="{{ a.id }}">{{ a.proceso }} › {{ a.nombre }}</option>{% endfor %}</select></label>
+    <label style="grid-template-columns:auto 1fr; display:flex; gap:10px; align-items:center"><input type="checkbox" id="linTerc" style="width:22px; min-height:22px"> Es tercerizado (fundición, mecanizado…)</label>
+    <label>Nota (opcional)<input id="linNota" placeholder="Ej.: 0,3 de lámina por máquina"></label>
+    <div class="error" id="linError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" id="linCancelar">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+  .grupo { background: #fff; border: 1px solid var(--inv-borde); border-radius: 16px; padding: 6px 14px 10px; margin-bottom: 12px; }
+  .grupo.sin { background: #f8faf6; border-style: dashed; }
+  .grupo h2 { font-size: 1.05rem; margin: 10px 0 6px; }
+  .grupo h2 small { color: var(--inv-gris); font-weight: 600; }
+  .linea { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid #eef2ea; }
+  .linea.sinmat .lin-mat b { color: #92400e; }
+  .lin-mat { display: grid; gap: 2px; } .lin-mat small { color: var(--inv-gris); font-size: .82rem; }
+  .lin-cant { text-align: right; white-space: nowrap; } .lin-cant b { font-size: 1.2rem; }
+  .lin-cant .costo { display: block; color: var(--inv-gris); }
+  .lin-acc { display: flex; gap: 6px; } .lin-acc .inv-btn { min-height: 40px; padding: 0 12px; }
+  .chip { padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: .75rem; justify-self: start; }
+  .chip.azul { background: #e0e7ff; color: #3730a3; }
+  @media (max-width: 760px) { .linea { grid-template-columns: 1fr auto; } .lin-acc { grid-column: 1 / -1; } .lin-acc .btnEditar { flex: 1; } }
+</style>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const opciones = [...document.querySelectorAll('#dlMateriales option')];
+  const dlg = $('dlgLinea');
+  let linea = null;
+  function materialElegido() {
+    const o = opciones.find(x => x.value === $('linMaterial').value);
+    $('linUnidad').value = o ? o.dataset.unidad : '';
+    return o ? o.dataset.id : '';
+  }
+  $('linMaterial').addEventListener('input', materialElegido);
+  function abrir(l) {
+    linea = l;
+    $('linTitulo').textContent = !l ? 'Agregar material' : (l.dataset.material ? 'Editar material' : 'Enlazar con el inventario');
+    $('linDesc').textContent = l && !l.dataset.material ? 'En el Excel dice: «' + l.dataset.desc + '». Busque el material que corresponde.' : '';
+    // Para enlazar se sugiere la búsqueda con las primeras palabras y medidas de la descripción
+    $('linMaterial').value = l ? (l.dataset.nombre || '') : '';
+    if (l && !l.dataset.material) $('linMaterial').placeholder = 'Ej.: ' + l.dataset.desc.split(/\s+/).slice(0, 3).join(' ').toLowerCase();
+    $('linCant').value = l ? l.dataset.cantidad.replace(/\.0+$/, '') : '';
+    $('linActividad').value = l ? l.dataset.actividad : '';
+    $('linNota').value = l ? l.dataset.nota : '';
+    $('linTerc').checked = false;
+    $('linTerc').closest('label').style.display = l ? 'none' : 'flex';
+    $('linError').textContent = '';
+    materialElegido();
+    dlg.showModal();
+    (l && l.dataset.material ? $('linCant') : $('linMaterial')).focus();
+  }
+  $('btnAgregar').onclick = () => abrir(null);
+  document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(b.closest('.linea')));
+  $('linCancelar').onclick = () => dlg.close();
+  $('formLinea').addEventListener('submit', async e => {
+    e.preventDefault();
+    const material_id = materialElegido();
+    if ($('linMaterial').value && !material_id) { $('linError').textContent = 'Escoja el material de la lista que aparece al escribir'; return; }
+    const r = await invPost('/inventario/recetas/linea', {
+      id: linea ? linea.dataset.id : null, maquina_id: {{ maquina_id }}, material_id, cantidad: $('linCant').value,
+      actividad_id: $('linActividad').value, tercerizado: $('linTerc').checked, nota: $('linNota').value,
+    });
+    if (r.ok) location.reload(); else $('linError').textContent = r.error;
+  });
+  document.querySelectorAll('.btnBorrar').forEach(b => b.onclick = async () => {
+    const l = b.closest('.linea');
+    if (!confirm('¿Quitar este material de la receta?')) return;
+    const r = await invPost('/inventario/recetas/linea/' + l.dataset.id + '/borrar', {});
+    if (r.ok) l.remove(); else alert(r.error);
+  });
+})();
+</script>
+{% endblock %}

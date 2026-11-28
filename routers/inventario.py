@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from database import db
+from routers.nomenclatura import FAMILIAS, ORDEN_FAMILIAS, armar_nombre, faltantes, limpiar
 
 router = APIRouter()
 TZ = ZoneInfo("America/Bogota")
@@ -126,6 +127,18 @@ def asegurar_schema_inventario(cursor):
         )""")
     # Peso de una unidad: la tornillería se puede pesar en vez de contar
     cursor.execute("ALTER TABLE inv_materiales ADD COLUMN IF NOT EXISTS peso_gr NUMERIC")
+    # Nomenclatura estándar: familia + campos; el nombre se arma solo. El nombre viejo queda como alias (sirve para leer facturas)
+    cursor.execute("ALTER TABLE inv_materiales ADD COLUMN IF NOT EXISTS familia TEXT")
+    cursor.execute("ALTER TABLE inv_materiales ADD COLUMN IF NOT EXISTS atributos JSONB")
+    cursor.execute("ALTER TABLE inv_materiales ADD COLUMN IF NOT EXISTS nombre_anterior TEXT")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS inv_alias(
+            id SERIAL PRIMARY KEY,
+            material_id INTEGER NOT NULL REFERENCES inv_materiales(id) ON DELETE CASCADE,
+            texto TEXT NOT NULL,
+            origen TEXT,
+            UNIQUE (material_id, texto)
+        )""")
     # Pesos de referencia (Excel de tornillería de febrero) para escoger el peso de cada material
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS inv_pesos_ref(
@@ -227,6 +240,13 @@ def pesos(n) -> str:
     return "$" + f"{round(Decimal(n)):,}".replace(",", ".")
 
 
+def familias_para_pagina():
+    """Las plantillas de nombre para el formulario: familia -> categoría y campos (clave, etiqueta, opciones, obligatorio, formato)."""
+    return {f: {"categoria": FAMILIAS[f]["categoria"],
+                "campos": [{"clave": k, "etiqueta": e, "opciones": o, "obligatorio": ob, "formato": fo} for k, e, o, ob, fo in FAMILIAS[f]["campos"]]}
+            for f in ORDEN_FAMILIAS}
+
+
 def _plantilla(request: Request, nombre: str, contexto: dict):
     contexto = {"request": request, "fmt": fmt, "pesos": pesos, **contexto}
     return request.app.state.templates.TemplateResponse(request=request, name=nombre, context=contexto)
@@ -243,7 +263,7 @@ def ver_inventario(request: Request):
     conn.commit()
     c.execute("""
         SELECT m.id, m.codigo, m.nombre, m.categoria, m.unidad, m.stock, m.stock_minimo, m.precio, m.ubicacion, m.nota,
-               (SELECT MAX(fecha) FROM inv_movimientos v WHERE v.material_id = m.id), m.peso_gr
+               (SELECT MAX(fecha) FROM inv_movimientos v WHERE v.material_id = m.id), m.peso_gr, m.familia, m.atributos, m.nombre_anterior
         FROM inv_materiales m WHERE COALESCE(m.activo, TRUE) = TRUE
         ORDER BY m.categoria, m.nombre
     """)
@@ -252,7 +272,7 @@ def ver_inventario(request: Request):
         "stock": r[5], "minimo": r[6], "precio": r[7], "ubicacion": r[8] or "", "nota": r[9] or "",
         "valor": (r[5] * r[7]) if (r[7] is not None and r[5] > 0) else None,
         "ultimo": r[10].strftime("%d/%m/%Y") if r[10] else "",
-        "peso": r[11],
+        "peso": r[11], "familia": r[12] or "", "atributos": r[13] or {}, "anterior": r[14] or "",
         "bajo": r[6] is not None and r[5] <= r[6],
         "negativo": r[5] < 0,
     } for r in c.fetchall()]
@@ -273,6 +293,7 @@ def ver_inventario(request: Request):
     return _plantilla(request, "inventario.html", {
         "materiales": materiales, "categorias": categorias, "lista_categorias": CATEGORIAS,
         "resumen": resumen, "hoy": datetime.now(TZ).date().isoformat(), "pestana": "materiales", "pesos_ref": pesos_ref,
+        "familias": familias_para_pagina(), "sin_estandar": sum(1 for m in materiales if not m["familia"]),
     })
 
 
@@ -281,10 +302,18 @@ async def guardar_material(request: Request):
     """Crea un material nuevo o edita uno existente (nombre, categoría, unidad, precio, mínimo, ubicación)."""
     _permitido(request)
     datos = await request.json()
-    nombre = (datos.get("nombre") or "").strip()[:200]
+    familia = datos.get("familia") if datos.get("familia") in FAMILIAS else None
+    atributos = {k: limpiar(v) for k, v in (datos.get("atributos") or {}).items() if str(v or "").strip()} if familia else None
+    if familia:
+        falta = faltantes(familia, atributos)
+        if falta:
+            raise HTTPException(status_code=400, detail="Falta: " + ", ".join(falta))
+        nombre = armar_nombre(familia, atributos)
+    else:
+        nombre = (datos.get("nombre") or "").strip()[:200]
     if not nombre:
         raise HTTPException(status_code=400, detail="Escriba el nombre del material")
-    categoria = datos.get("categoria") if datos.get("categoria") in CATEGORIAS else categoria_de(nombre)
+    categoria = FAMILIAS[familia]["categoria"] if familia else (datos.get("categoria") if datos.get("categoria") in CATEGORIAS else categoria_de(nombre))
     unidad = (datos.get("unidad") or "und").strip()[:20] or "und"
     precio = _num(datos["precio"], "precio", positivo=False) if str(datos.get("precio") or "").strip() else None
     minimo = _num(datos["minimo"], "mínimo", positivo=False) if str(datos.get("minimo") or "").strip() else None
@@ -295,17 +324,32 @@ async def guardar_material(request: Request):
     c = conn.cursor()
     asegurar_schema_inventario(c)
     material_id = datos.get("id")
+    import json as _json
+    c.execute("SELECT id, codigo FROM inv_materiales WHERE UPPER(nombre) = UPPER(%s) AND COALESCE(activo, TRUE) AND id <> %s",
+              (nombre, int(material_id or 0)))
+    repetido = c.fetchone()
+    if repetido and not datos.get("forzar"):
+        conn.close()
+        raise HTTPException(status_code=409, detail=f"Ya existe «{nombre}» ({repetido[1]}). ¿Guardarlo de todas formas?")
     if material_id:
+        c.execute("SELECT nombre, nombre_anterior FROM inv_materiales WHERE id = %s", (int(material_id),))
+        viejo = c.fetchone()
+        if viejo and viejo[0] != nombre:
+            c.execute("INSERT INTO inv_alias (material_id, texto, origen) VALUES (%s,%s,'nombre anterior') ON CONFLICT DO NOTHING",
+                      (int(material_id), viejo[0]))
         c.execute("""UPDATE inv_materiales SET nombre=%s, categoria=%s, unidad=%s, precio=%s, stock_minimo=%s,
-                     ubicacion=%s, nota=%s, peso_gr=%s WHERE id=%s""",
-                  (nombre, categoria, unidad, precio, minimo, ubicacion, nota, peso, int(material_id)))
+                     ubicacion=%s, nota=%s, peso_gr=%s, familia=%s, atributos=%s,
+                     nombre_anterior=COALESCE(nombre_anterior, CASE WHEN nombre <> %s THEN nombre END) WHERE id=%s""",
+                  (nombre, categoria, unidad, precio, minimo, ubicacion, nota, peso, familia,
+                   _json.dumps(atributos) if atributos else None, nombre, int(material_id)))
     else:
         stock = _num(datos.get("stock") or 0, "stock inicial", positivo=False)
         c.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM inv_materiales")
         codigo = f"INV-{c.fetchone()[0]:04d}"
-        c.execute("""INSERT INTO inv_materiales (codigo, nombre, categoria, unidad, stock, precio, stock_minimo, ubicacion, nota, peso_gr)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                  (codigo, nombre, categoria, unidad, stock, precio, minimo, ubicacion, nota, peso))
+        c.execute("""INSERT INTO inv_materiales (codigo, nombre, categoria, unidad, stock, precio, stock_minimo, ubicacion, nota, peso_gr,
+                     familia, atributos) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                  (codigo, nombre, categoria, unidad, stock, precio, minimo, ubicacion, nota, peso, familia,
+                   _json.dumps(atributos) if atributos else None))
         material_id = c.fetchone()[0]
         if stock:
             c.execute("""INSERT INTO inv_movimientos (material_id, tipo, cantidad, stock_despues, precio, nota, usuario)
@@ -588,3 +632,86 @@ def ver_etiquetas(request: Request, categoria: str = "", buscar: str = "", ids: 
         "etiquetas": etiquetas, "categoria": categoria, "buscar": buscar, "ids": ids,
         "lista_categorias": CATEGORIAS, "pestana": "etiquetas",
     })
+
+
+# ===================== Nombres estándar =====================
+
+@router.get("/inventario/nombres", response_class=HTMLResponse)
+def ver_nombres(request: Request):
+    """Propuesta de nombre estándar para los materiales que aún no lo tienen; Carlos revisa y acepta."""
+    from routers.nomenclatura import proponer
+    _permitido(request)
+    conn = db()
+    c = conn.cursor()
+    asegurar_schema_inventario(c)
+    conn.commit()
+    c.execute("""SELECT id, codigo, nombre, categoria, stock, unidad FROM inv_materiales
+                 WHERE COALESCE(activo, TRUE) AND familia IS NULL ORDER BY categoria, nombre""")
+    pendientes = c.fetchall()
+    c.execute("SELECT COUNT(*) FROM inv_materiales WHERE COALESCE(activo, TRUE) AND familia IS NOT NULL")
+    hechos = c.fetchone()[0]
+    c.execute("SELECT UPPER(nombre), codigo FROM inv_materiales WHERE COALESCE(activo, TRUE)")
+    existentes = {}
+    for n, cod in c.fetchall():
+        existentes.setdefault(n, []).append(cod)
+    conn.close()
+    propuestas, sin_familia = [], []
+    for mid, codigo, nombre, categoria, stock, unidad in pendientes:
+        familia, atributos = proponer(nombre)
+        fila = {"id": mid, "codigo": codigo, "nombre": nombre, "categoria": categoria, "stock": stock, "unidad": unidad}
+        if not familia:
+            sin_familia.append(fila)
+            continue
+        nuevo = armar_nombre(familia, atributos)
+        otros = [x for x in existentes.get(nuevo.upper(), []) if x != codigo]
+        propuestas.append({**fila, "familia": familia, "atributos": atributos, "propuesta": nuevo,
+                           "falta": faltantes(familia, atributos), "repetido": otros})
+    # Los nombres que salen iguales entre sí (dos materiales del Excel que son el mismo) se marcan para unificar
+    cuenta = {}
+    for p in propuestas:
+        cuenta[p["propuesta"]] = cuenta.get(p["propuesta"], 0) + 1
+    for p in propuestas:
+        p["iguales"] = cuenta[p["propuesta"]] - 1
+    propuestas.sort(key=lambda p: (ORDEN_FAMILIAS.index(p["familia"]), bool(p["falta"]), p["propuesta"]))
+    return _plantilla(request, "inventario_nombres.html", {
+        "propuestas": propuestas, "sin_familia": sin_familia, "hechos": hechos,
+        "familias": familias_para_pagina(), "pestana": "nombres",
+        "completas": sum(1 for p in propuestas if not p["falta"]),
+    })
+
+
+@router.post("/inventario/nombres/aplicar")
+async def aplicar_nombres(request: Request):
+    """Aplica el nombre estándar a uno o varios materiales: [{id, familia, atributos}]. El nombre viejo queda como alias."""
+    import json as _json
+    _permitido(request)
+    datos = await request.json()
+    items = datos.get("items") or []
+    conn = db()
+    c = conn.cursor()
+    hechos, errores = 0, []
+    for it in items:
+        familia = it.get("familia")
+        if familia not in FAMILIAS:
+            errores.append(f"{it.get('id')}: familia no válida")
+            continue
+        atributos = {k: limpiar(v) for k, v in (it.get("atributos") or {}).items() if str(v or "").strip()}
+        falta = faltantes(familia, atributos)
+        if falta:
+            errores.append(f"{it.get('id')}: falta {', '.join(falta)}")
+            continue
+        nombre = armar_nombre(familia, atributos)
+        c.execute("SELECT nombre FROM inv_materiales WHERE id = %s", (int(it["id"]),))
+        fila = c.fetchone()
+        if not fila:
+            continue
+        if fila[0] != nombre:
+            c.execute("INSERT INTO inv_alias (material_id, texto, origen) VALUES (%s,%s,'nombre anterior') ON CONFLICT DO NOTHING",
+                      (int(it["id"]), fila[0]))
+        c.execute("""UPDATE inv_materiales SET nombre=%s, familia=%s, atributos=%s, categoria=%s,
+                     nombre_anterior=COALESCE(nombre_anterior, %s) WHERE id=%s""",
+                  (nombre, familia, _json.dumps(atributos), FAMILIAS[familia]["categoria"], fila[0], int(it["id"])))
+        hechos += 1
+    conn.commit()
+    conn.close()
+    return {"ok": True, "hechos": hechos, "errores": errores}

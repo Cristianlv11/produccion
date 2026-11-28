@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🔤 Nombres estándar</h1>
+      <p class="inv-sub">Así todos escribimos igual: el nombre se arma con los datos de cada familia, en el mismo orden.
+        Revise la propuesta, corrija lo que haga falta y toque <b>Aceptar</b>. El nombre viejo se guarda para reconocerlo en las facturas.</p>
+    </div>
+    <div class="inv-acciones">
+      <button class="inv-btn primario" id="btnTodas" {% if not completas %}disabled{% endif %}>✔ Aceptar las {{ completas }} completas</button>
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <div class="inv-resumen">
+    <div class="inv-dato"><small>Ya con nombre estándar</small><b>{{ hechos }}</b></div>
+    <div class="inv-dato"><small>Propuestas para revisar</small><b>{{ propuestas|length }}</b></div>
+    <div class="inv-dato"><small>Completas (listas para aceptar)</small><b>{{ completas }}</b></div>
+    <div class="inv-dato aviso"><small>Les falta algún dato</small><b>{{ propuestas|length - completas }}</b></div>
+  </div>
+
+  <div class="inv-chips" id="filtros" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px">
+    <button class="inv-btn suave activo" data-f="">Todas</button>
+    {% for f in familias %}{% if propuestas|selectattr('familia', 'equalto', f)|list %}
+    <button class="inv-btn suave" data-f="{{ f }}">{{ f|capitalize }} ({{ propuestas|selectattr('familia', 'equalto', f)|list|length }})</button>
+    {% endif %}{% endfor %}
+    <button class="inv-btn suave" data-f="falta">⚠ Les falta un dato</button>
+  </div>
+
+  {% if not propuestas %}
+  <div class="inv-vacio">✅ Todos los materiales reconocidos ya tienen nombre estándar.</div>
+  {% endif %}
+
+  <div class="inv-props">
+    {% for p in propuestas %}
+    <article class="inv-prop {{ 'incompleta' if p.falta else '' }}" data-id="{{ p.id }}" data-familia="{{ p.familia }}" data-falta="{{ 1 if p.falta else 0 }}">
+      <div class="inv-mat-top"><span>{{ p.familia|capitalize }} · {{ p.categoria }}</span><span class="cod">{{ p.codigo }}</span></div>
+      <div class="viejo">Antes: {{ p.nombre }}</div>
+      <div class="nuevo">{{ p.propuesta }}</div>
+      <div class="campos">
+        {% for c in familias[p.familia].campos %}
+        <label>{{ c.etiqueta }}{% if c.obligatorio %} *{% endif %}
+          <input data-clave="{{ c.clave }}" value="{{ p.atributos.get(c.clave, '') }}" list="op-{{ p.familia }}-{{ c.clave }}" autocomplete="off"
+                 class="{{ 'vacio' if c.obligatorio and not p.atributos.get(c.clave) else '' }}">
+        </label>
+        {% endfor %}
+      </div>
+      <div class="avisos">
+        {% if p.falta %}<span class="chip ambar">⚠ Falta: {{ p.falta|join(', ') }}</span>{% else %}<span class="chip verde">✓ Completo</span>{% endif %}
+        {% if p.iguales %}<span class="chip azul" title="Otros materiales quedarían con el mismo nombre: posiblemente son el mismo y conviene unificarlos">⧉ Igual a {{ p.iguales }} más</span>{% endif %}
+        {% if p.repetido %}<span class="chip azul">⧉ Ya existe: {{ p.repetido|join(', ') }}</span>{% endif %}
+        <span style="margin-left:auto">{{ fmt(p.stock) }} {{ p.unidad }}</span>
+      </div>
+      <button class="inv-btn entra btnAceptar" type="button">✔ Aceptar</button>
+    </article>
+    {% endfor %}
+  </div>
+
+  {% for f, d in familias.items() %}{% for c in d.campos %}
+  <datalist id="op-{{ f }}-{{ c.clave }}">{% for o in c.opciones %}<option value="{{ o }}">{% endfor %}</datalist>
+  {% endfor %}{% endfor %}
+
+  {% if sin_familia %}
+  <details style="margin-top:22px">
+    <summary style="cursor:pointer; font-weight:800; font-size:1.05rem">📦 {{ sin_familia|length }} materiales sin familia (se quedan con su nombre)</summary>
+    <p class="inv-sub">Herramientas, dotación, consumibles y otros que no siguen una plantilla. Se pueden pasar a una familia desde «Editar» en Materiales.</p>
+    <ul style="columns: 2; font-size:.92rem">{% for m in sin_familia %}<li>{{ m.codigo }} · {{ m.nombre }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  <p class="inv-escaner-error" id="mensaje"></p>
+</div>
+
+<style>
+  .inv-props { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .inv-props { grid-template-columns: 1fr; } }
+  .inv-prop { background: #fff; border: 1px solid var(--inv-borde); border-radius: 16px; padding: 14px; display: grid; gap: 10px; }
+  .inv-prop.incompleta { background: #fffbeb; border-color: #fcd34d; }
+  .inv-prop.hecha { opacity: .45; pointer-events: none; }
+  .inv-prop .viejo { color: var(--inv-gris); font-size: .88rem; text-decoration: line-through; }
+  .inv-prop .nuevo { font-weight: 800; font-size: 1.08rem; color: var(--inv-verde); }
+  .inv-prop .campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+  .inv-prop label { display: grid; gap: 3px; font-size: .78rem; font-weight: 700; color: var(--inv-gris); }
+  .inv-prop input { min-height: 38px; padding: 0 8px; border: 1px solid var(--inv-borde); border-radius: 8px; font: inherit; font-size: .9rem; text-transform: uppercase; }
+  .inv-prop input.vacio { border-color: #f59e0b; background: #fff7e6; }
+  .inv-prop .avisos { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: .85rem; color: var(--inv-gris); }
+  .chip { padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: .8rem; }
+  .chip.verde { background: #dcfce7; color: #166534; } .chip.ambar { background: #fef3c7; color: #92400e; } .chip.azul { background: #e0e7ff; color: #3730a3; }
+  #filtros .inv-btn.activo { background: var(--inv-verde); color: #fff; border-color: var(--inv-verde); }
+  #filtros .inv-btn { min-height: 40px; }
+</style>
+<script>
+(function () {
+  const FAM = {{ familias|tojson }};
+  const FEMENINAS = ["TUERCA", "ARANDELA", "GUASA", "LAMINA", "CHUMACERA", "POLEA", "CORREA", "PINTURA", "BROCA", "PLATINA"];
+  const FEM = { GALVANIZADO: "GALVANIZADA", ZINCADO: "ZINCADA", NEGRO: "NEGRA", PAVONADO: "PAVONADA" };
+  const limpiar = v => (v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  function datos(card) {
+    const a = {};
+    card.querySelectorAll('input[data-clave]').forEach(i => { if (i.value.trim()) a[i.dataset.clave] = i.value; });
+    return a;
+  }
+  function nombre(fam, a) {  // igual que armar_nombre del servidor
+    const partes = [fam];
+    for (const c of FAM[fam].campos) {
+      let v = limpiar(a[c.clave]);
+      if (FEMENINAS.includes(fam)) v = FEM[v] || v;
+      if (v) partes.push(c.formato.replace('{v}', v));
+    }
+    return partes.join(' ');
+  }
+  function falta(fam, a) { return FAM[fam].campos.filter(c => c.obligatorio && !limpiar(a[c.clave])).map(c => c.etiqueta); }
+  document.querySelectorAll('.inv-prop').forEach(card => {
+    const fam = card.dataset.familia;
+    card.querySelectorAll('input').forEach(i => i.addEventListener('input', () => {
+      const a = datos(card), f = falta(fam, a);
+      card.querySelector('.nuevo').textContent = nombre(fam, a);
+      i.classList.toggle('vacio', FAM[fam].campos.find(c => c.clave === i.dataset.clave).obligatorio && !i.value.trim());
+      card.classList.toggle('incompleta', f.length > 0);
+      card.dataset.falta = f.length ? 1 : 0;
+      const chip = card.querySelector('.avisos .chip');
+      chip.className = 'chip ' + (f.length ? 'ambar' : 'verde');
+      chip.textContent = f.length ? '⚠ Falta: ' + f.join(', ') : '✓ Completo';
+    }));
+    card.querySelector('.btnAceptar').onclick = async () => {
+      const r = await invPost('/inventario/nombres/aplicar', { items: [{ id: card.dataset.id, familia: fam, atributos: datos(card) }] });
+      if (r.ok && r.datos.hechos) { card.classList.add('hecha'); card.querySelector('.btnAceptar').textContent = '✔ Aceptado'; }
+      else document.getElementById('mensaje').textContent = r.error || (r.datos.errores || []).join(' · ');
+    };
+  });
+  document.getElementById('btnTodas').onclick = async () => {
+    const cards = [...document.querySelectorAll('.inv-prop:not(.hecha)')].filter(c => c.dataset.falta === '0' && !c.hidden);
+    if (!cards.length || !confirm('¿Aceptar el nombre estándar de ' + cards.length + ' materiales?')) return;
+    const r = await invPost('/inventario/nombres/aplicar', { items: cards.map(c => ({ id: c.dataset.id, familia: c.dataset.familia, atributos: datos(c) })) });
+    if (r.ok) location.reload(); else document.getElementById('mensaje').textContent = r.error;
+  };
+  document.querySelectorAll('#filtros .inv-btn').forEach(b => b.onclick = () => {
+    document.querySelectorAll('#filtros .inv-btn').forEach(x => x.classList.toggle('activo', x === b));
+    const f = b.dataset.f;
+    document.querySelectorAll('.inv-prop').forEach(c => c.hidden = f === 'falta' ? c.dataset.falta !== '1' : (f && c.dataset.familia !== f));
+    const n = [...document.querySelectorAll('.inv-prop')].filter(c => !c.hidden && c.dataset.falta === '0').length;
+    document.getElementById('btnTodas').textContent = '✔ Aceptar las ' + n + ' completas' + (f && f !== 'falta' ? ' de ' + f.toLowerCase() : '');
+  });
+})();
+</script>
+{% endblock %}

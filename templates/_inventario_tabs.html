@@ -1,11 +1,13 @@
 {# Parte común de las páginas de inventario: estilos, pestañas (computador), barra de abajo (celular) y ayudas de JS #}
-<link rel="stylesheet" href="/static/inventario.css?v=20261125d">
+<link rel="stylesheet" href="/static/inventario.css?v=20261128a">
 {% set secciones = [
   ("materiales", "/inventario", "📦", "Materiales"),
   ("fundicion", "/inventario/fundicion", "🏭", "Fundición"),
   ("movimientos", "/inventario/movimientos", "🕑", "Movimientos"),
   ("herramientas", "/inventario/herramientas", "🛠️", "Herramientas"),
   ("etiquetas", "/inventario/etiquetas", "🏷️", "Etiquetas"),
+  ("nombres", "/inventario/nombres", "🔤", "Nombres estándar"),
+  ("recetas", "/inventario/recetas", "🧾", "Recetas"),
 ] %}
 {% if request.session.get("role") == "admin" %}
 <nav class="inv-tabs" aria-label="Secciones del inventario">
