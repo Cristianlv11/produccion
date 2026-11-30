@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cotización {{ q.numero }} · {{ q.cliente.nombre if q.cliente else '' }}</title>
+<style>
+  @page { size: letter; margin: 12mm; }
+  body { font-family: Calibri, Arial, sans-serif; color: #000; margin: 0; background: #fff; font-size: 12px; }
+  .hoja { max-width: 780px; margin: 0 auto; padding: 20px; border: 2px solid #000; min-height: 960px; display: flex; flex-direction: column; box-sizing: border-box; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { border: 1px solid #000; padding: 4px 6px; }
+  th { background: #e6e6e6; font-weight: 700; }
+  .cab td { border: 0; }
+  .cab img { height: 58px; }
+  .titulo { text-align: center; }
+  .titulo b { font-family: "Arial Black", Arial, sans-serif; font-size: 15px; }
+  .titulo div { font-weight: 700; font-size: 11px; }
+  .gris { background: #e6e6e6; font-weight: 700; }
+  .c { text-align: center; } .d { text-align: right; white-space: nowrap; }
+  .items td { height: 34px; }
+  .mon { display: flex; justify-content: space-between; }
+  .relleno { flex: 1; }
+  .obs { white-space: pre-line; }
+  .imprimir { position: fixed; right: 16px; bottom: 16px; padding: 12px 18px; border-radius: 12px; border: 0; background: #2d6a2e; color: #fff; font-weight: 700; font-size: 1rem; cursor: pointer; }
+  @media print { .imprimir { display: none; } .hoja { padding: 8px; min-height: 250mm; } }
+</style>
+</head>
+<body>
+<div class="hoja">
+  <table class="cab"><tr>
+    <td style="width:30%"><img src="/static/logo.png" alt="Total Agro"></td>
+    <td class="titulo"><b>COTIZACIÓN</b><div>{{ empresa.nombre }}</div><div>{{ empresa.nit }}</div><div>{{ empresa.direccion }}</div><div>{{ empresa.ciudad }}</div></td>
+    <td style="width:20%"></td></tr></table>
+
+  <table style="margin-top:8px">
+    <tr><td class="gris" style="width:14%">Cotización N°</td><td class="c" style="width:14%">{{ q.numero }}</td><td class="gris c" style="width:22%">Fecha</td><td class="c" colspan="2">{{ fecha_larga }}</td></tr>
+  </table>
+  <table>
+    <tr><td class="gris" style="width:14%">Empresa</td><td class="c" colspan="2"><b>{{ q.cliente.nombre if q.cliente else '' }}</b></td><td class="gris" style="width:10%">Nit</td><td class="d" style="width:22%">{{ q.cliente.nit if q.cliente else '' }}</td></tr>
+    <tr><td class="gris">Cuidad</td><td class="c" style="width:18%">{{ (q.cliente.municipio if q.cliente else '')|upper }}</td><td></td><td class="gris">Depto.</td><td class="c">{{ (q.cliente.departamento if q.cliente else '')|upper }}</td></tr>
+  </table>
+
+  <table class="items">
+    <tr><th style="width:7%">ITEM</th><th>DESCRIPCION</th><th style="width:9%">CANTIDAD</th><th style="width:16%">VALOR UNITARIO</th><th style="width:9%">IVA</th><th style="width:17%">VALOR TOTAL</th></tr>
+    {% for l in q.lineas %}
+    <tr><td class="c"><b>{{ loop.index }}</b></td><td class="c">{{ l.descripcion }}</td><td class="c">{{ l.cantidad }}</td>
+      <td><div class="mon"><span>$</span><span>{{ pesos2(l.valor_unitario)[2:] }}</span></div></td>
+      <td class="c">{{ IVAS[l.iva][0] }}</td>
+      <td><div class="mon"><span>$</span><span>{{ pesos2(l.valor)[2:] }}</span></div></td></tr>
+    {% endfor %}
+  </table>
+  <table>
+    {% set filas = 1 + q.totales.ivas|length + (1 if q.totales.transporte else 0) + 1 %}
+    <tr><td rowspan="{{ filas }}" style="width:59%; vertical-align:middle"><b>Nota:</b> {{ q.nota }}</td>
+      <td class="gris c" style="width:24%">Subtotal</td><td style="width:17%"><div class="mon"><span>$</span><span>{{ pesos2(q.totales.subtotal)[2:] }}</span></div></td></tr>
+    {% for k, v in q.totales.ivas.items() %}
+    <tr><td class="gris c">IVA del {{ k }}%</td><td><div class="mon"><span>$</span><span>{{ pesos2(v)[2:] }}</span></div></td></tr>
+    {% endfor %}
+    {% if q.totales.transporte %}<tr><td class="gris c">Transporte</td><td><div class="mon"><span>$</span><span>{{ pesos2(q.totales.transporte)[2:] }}</span></div></td></tr>{% endif %}
+    <tr><td class="gris c">Total</td><td><div class="mon"><b>$</b><b>{{ pesos2(q.totales.total)[2:] }}</b></div></td></tr>
+  </table>
+
+  {% if q.observaciones %}<div class="obs" style="margin-top:10px">{{ q.observaciones }}</div>{% endif %}
+  <div class="relleno"></div>
+
+  <table>
+    <tr><td class="gris c" colspan="4">Condiciones comerciales</td></tr>
+    <tr><td class="gris" style="width:24%">Forma de pago</td><td class="c" style="width:32%">{{ q.forma_pago }}</td><td class="gris" style="width:22%">Destino</td><td class="c">{{ q.destino }}</td></tr>
+    <tr><td class="gris">Tiempo de entrega</td><td class="c">{{ q.tiempo_entrega }}</td><td class="gris">Condiciones de flete o transporte</td><td class="c">{{ q.condiciones_flete }}</td></tr>
+    <tr><td class="gris">Garantía</td><td class="c">{{ q.garantia }}</td><td class="gris">Vigencia de la oferta</td><td class="c">{{ q.vigencia }}</td></tr>
+    <tr><td class="gris" colspan="4">observaciones:</td></tr>
+    <tr><td class="gris">Responsable</td><td class="c">{{ q.responsable }}</td><td class="gris">Email</td><td class="c">{{ q.responsable_correo }}</td></tr>
+    <tr><td class="gris">Cargo</td><td class="c">{{ q.cargo }}</td><td class="gris">Móvil</td><td class="c">{{ q.responsable_tel }}</td></tr>
+  </table>
+</div>
+<button class="imprimir" onclick="window.print()">🖨️ Imprimir o guardar PDF</button>
+</body>
+</html>

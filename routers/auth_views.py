@@ -18,6 +18,7 @@ def admin(request: Request):
         elif role == "operario": return RedirectResponse("/inicio_operario", status_code=303)
         elif role == "inventario": return RedirectResponse("/inventario", status_code=303)
         elif role == "compras": return RedirectResponse("/compras", status_code=303)
+        elif role == "ventas": return RedirectResponse("/ventas", status_code=303)
         return RedirectResponse("/", status_code=303)
         
     return templates.TemplateResponse(
@@ -46,6 +47,8 @@ def admin_post(request: Request, user: str = Form(...), password: str = Form(...
                 next_page = "/inventario"
             elif role == "compras":
                 next_page = "/compras"
+            elif role == "ventas":
+                next_page = "/ventas"
             else:
                 next_page = "/"
 

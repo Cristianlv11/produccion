@@ -271,13 +271,16 @@ def panel(request: Request):
             ]
         })
 
+    from routers.ventas import ventas_por_programar
+    por_programar = ventas_por_programar(c)
     conn.close()
 
     return request.app.state.templates.TemplateResponse(
         request=request, name="panel.html", context={
         "request": request,
         "maquinas": maquinas,
-        "ordenes": ordenes
+        "ordenes": ordenes,
+        "ventas_por_programar": por_programar
     })
 
 
@@ -304,10 +307,13 @@ def cerrar_orden(orden_id: int, request: Request):
             cerrado_en=%s
         WHERE id=%s
     """, (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), orden_id))
-    
+
     conn.commit()
+    # Si la orden era de una venta y con esto quedó lista, se le avisa a ventas para el despacho
+    from routers.ventas import avisar_orden_cerrada
+    avisar_orden_cerrada(c, orden_id)
     conn.close()
-    
+
     return RedirectResponse("/panel", 303)
 
 # ================= ELIMINAR ORDEN =================

@@ -55,7 +55,7 @@ def enviar_correo_background(destino: str, asunto: str, texto: str):
     from email.message import EmailMessage
     usuario, clave = os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASSWORD", "")
     if not (usuario and clave):
-        print(f"CORREO SIN CONFIGURAR (faltan SMTP_USER/SMTP_PASSWORD): a {destino} -> {asunto}")
+        print(f"CORREO SIN CONFIGURAR (faltan SMTP_USER/SMTP_PASSWORD): a {destino} -> {asunto}".encode("ascii", "replace").decode())
         return
     msg = EmailMessage()
     msg["Subject"] = asunto

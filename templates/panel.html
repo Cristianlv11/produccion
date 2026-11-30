@@ -2,6 +2,31 @@
 
 {% block content %}
 
+{% if ventas_por_programar %}
+<div class="card" style="border:2px solid #f59e0b;">
+    <h3 style="margin-top:0;">🧾 Ventas por programar ({{ ventas_por_programar|length }})</h3>
+    <p style="color:var(--text-muted); margin:0 0 10px;">Ventas que Lina confirmó con el cliente. Con «Crear orden» se vuelve orden de producción con la nota de la venta; cuando la cierre, a Lina le llega el aviso para el despacho.</p>
+    {% for v in ventas_por_programar %}
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--border-color); flex-wrap:wrap;">
+        <div>
+            <b>{{ v.cantidad }} × {{ v.maquina }}</b> · Venta {{ v.numero }} · {{ v.cliente }}{% if v.municipio %} ({{ v.municipio }}){% endif %}
+            <div style="color:var(--text-muted); font-size:.85rem;">{{ v.descripcion }}{% if v.entrega %} · Entrega comprometida:
+                <b style="color:{{ '#b91c1c' if v.atrasada else 'inherit' }}">{{ v.entrega }}</b>{% endif %}</div>
+        </div>
+        <button type="button" class="btn btn-success" style="padding:6px 14px;" onclick="crearOrdenVenta({{ v.linea_id }}, this)">➕ Crear orden</button>
+    </div>
+    {% endfor %}
+</div>
+<script>
+async function crearOrdenVenta(linea, boton) {
+  boton.disabled = true;
+  const r = await fetch('/ventas/linea/' + linea + '/orden', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) location.reload(); else { alert(j.detail || 'No se pudo crear la orden'); boton.disabled = false; }
+}
+</script>
+{% endif %}
+
 <div class="card">
     <h3 style="margin-top:0;">Crear Orden</h3>
     {% if request.query_params.get("error") %}

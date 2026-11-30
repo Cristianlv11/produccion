@@ -91,7 +91,7 @@ def ver_usuarios(request: Request, error: str = None):
     })
 
 
-ROLES_VALIDOS = ("admin", "operario", "jefe_tickets", "supervisor", "inventario", "compras")
+ROLES_VALIDOS = ("admin", "operario", "jefe_tickets", "supervisor", "inventario", "compras", "ventas")
 
 
 def volver(error: str = None, ok: str = None):

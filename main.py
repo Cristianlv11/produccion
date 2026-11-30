@@ -143,6 +143,10 @@ async def proteger_rutas_administrativas(request: Request, call_next):
         if ((path == "/inventario" or path.startswith("/inventario/") or path == "/compras" or path.startswith("/compras/"))
                 and request.session.get("username") and request.session.get("role") == "inventario"):
             return await call_next(request)
+        # Perfil de ventas (Lina, contabilidad): cotizaciones, ventas, clientes y proyección
+        if ((path == "/ventas" or path.startswith("/ventas/")) and request.session.get("username")
+                and request.session.get("role") == "ventas"):
+            return await call_next(request)
         # Perfil de compras (Karina): solo compras
         if ((path == "/compras" or path.startswith("/compras/")) and request.session.get("username")
                 and request.session.get("role") == "compras"):
@@ -212,6 +216,8 @@ from routers.pedidos import router as pedidos_router
 app.include_router(pedidos_router)
 from routers.compras import router as compras_router
 app.include_router(compras_router)
+from routers.ventas import router as ventas_router
+app.include_router(ventas_router)
 app.include_router(excel_ops_router)
 app.include_router(auth_views_router)
 
@@ -385,6 +391,8 @@ def startup():
     asegurar_schema_pedidos(c)
     from routers.compras import asegurar_schema_compras
     asegurar_schema_compras(c)
+    from routers.ventas import asegurar_schema_ventas
+    asegurar_schema_ventas(c)
 
     c.execute("""
     CREATE TABLE IF NOT EXISTS tickets(

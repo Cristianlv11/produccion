@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>📈 Proyección</h1>
+      <p class="inv-sub">Lo que viene para producción: las ventas confirmadas que faltan por terminar, más las cotizaciones abiertas de los últimos 90 días
+        con el cierre habitual ({{ cierre }} de cada 100).</p>
+    </div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  {% if not maquinas %}<div class="vacio">Todavía no hay ventas ni cotizaciones abiertas con máquinas.</div>{% else %}
+  <div class="tabla">
+    <div class="fila" style="grid-template-columns: 1fr 100px 100px 110px; font-weight:800; color:var(--inv-gris)">
+      <span>Máquina</span><span class="d">Vendidas</span><span class="d">Probables</span><span class="d">A fabricar</span></div>
+    {% for x in maquinas %}
+    <div class="fila" style="grid-template-columns: 1fr 100px 100px 110px">
+      <b>{{ x.maquina }}</b><span style="text-align:right">{{ x.vendidas }}</span>
+      <span style="text-align:right">{{ x.probables }} <small style="display:inline">de {{ x.cotizadas }} cotizadas</small></span>
+      <b style="text-align:right; font-size:1.2rem">{{ x.total }}</b>
+    </div>
+    {% endfor %}
+  </div>
+
+  <h2 class="titulo2">Materiales que no alcanzarían</h2>
+  <p class="inv-sub">Según las recetas: lo que piden las máquinas a fabricar contra lo que hay hoy en el almacén.
+    {% if sin_receta %}Ojo: {{ sin_receta }} productos de la lista de precios todavía no tienen receta, así que sus materiales no se cuentan.{% endif %}</p>
+  {% if not faltan %}<div class="vacio">✓ Con lo que hay en el almacén alcanza (para los productos que tienen receta).</div>{% else %}
+  <div class="tabla">
+    {% for n in faltan %}
+    <div class="fila" style="grid-template-columns: 1fr auto">
+      <span><b>{{ n.nombre }}</b><small>{{ n.codigo }} · hay {{ fmt(n.stock) }} {{ n.unidad }} · se necesitan {{ fmt(n.probable) }}{% if n.seguro %} ({{ fmt(n.seguro) }} ya vendidas){% endif %}</small></span>
+      <span class="chip rojo">Faltan {{ fmt(n.falta) }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

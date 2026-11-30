@@ -1,0 +1,278 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set abierta = q.estado == 'abierta' %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <a class="volver" href="/ventas">&larr; Cotizaciones</a>
+      <h1>🧾 Cotización N.º {{ q.numero }}{% if q.cliente %} · {{ q.cliente.nombre }}{% endif %}</h1>
+      <p class="inv-sub">
+        {% if q.estado == 'abierta' %}<span class="chip gris">Abierta</span>
+        {% elif q.estado == 'venta' and q.despachada %}<span class="chip verde">Venta · despachada el {{ q.despachada.strftime('%d/%m/%Y') }}</span>
+        {% elif q.estado == 'venta' %}<span class="chip azul">Venta confirmada el {{ q.fecha_venta.strftime('%d/%m/%Y') }}</span>
+        {% else %}<span class="chip rojo">No se dio{% if q.motivo_perdida %}: {{ q.motivo_perdida }}{% endif %}</span>{% endif %}
+        {% if q.estado == 'venta' and q.fecha_entrega %} · Entrega comprometida: <b>{{ q.fecha_entrega.strftime('%d/%m/%Y') }}</b>{% endif %}
+        {% if q.estado == 'venta' and q.anticipo %} · Anticipo {{ pesos(q.anticipo) }}{% endif %}
+        {% if q.estado == 'venta' and q.credito %} · A crédito{% endif %}
+      </p>
+    </div>
+    <div class="inv-acciones">
+      {% if q.id %}<a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}/imprimir" target="_blank">🖨️ PDF</a>
+      <button class="inv-btn suave" id="btnCopiar">⧉ Copiar</button>{% endif %}
+      {% if q.id and abierta %}<button class="inv-btn primario" id="btnVenta">✔ El cliente aceptó</button>{% endif %}
+    </div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  {% if not abierta %}
+  {# ===== Venta / perdida: solo lectura con el estado de producción ===== #}
+  <div class="tabla">
+    {% for l in q.lineas %}
+    <div class="fila" style="grid-template-columns: 1fr auto auto">
+      <span><b>{{ l.cantidad }} × {{ l.descripcion }}</b>
+        <small>{{ pesos2(l.valor_unitario) }} c/u · IVA {{ IVAS[l.iva][0] }}{% if l.maquina %} · Producción: {{ l.maquina }}{% endif %}</small></span>
+      <span>{% if q.estado == 'venta' %}
+        {% if l.produccion == 'programar' %}<span class="chip ambar">Esperando que producción la programe</span>
+        {% elif l.produccion == 'produccion' %}<span class="chip azul">En producción · orden {{ l.orden_id }} · {{ l.porcentaje|round|int }} %</span>
+        {% elif l.produccion == 'lista' %}<span class="chip verde">✓ Lista · orden {{ l.orden_id }}</span>
+        {% else %}<span class="chip gris">No pasa por producción</span>{% endif %}
+      {% endif %}</span>
+      <b>{{ pesos2(l.valor) }}</b>
+    </div>
+    {% endfor %}
+    <div class="fila" style="grid-template-columns: 1fr auto"><b>Total</b><b style="font-size:1.3rem">{{ pesos2(q.totales.total) }}</b></div>
+  </div>
+  {% if q.venta_nota %}<p class="inv-sub">📝 {{ q.venta_nota }}</p>{% endif %}
+  <div class="barra-acc" style="justify-content:flex-end">
+    {% if q.estado == 'venta' and not q.despachada %}<button class="inv-btn primario" id="btnDespachada">🚚 Marcar como despachada</button>{% endif %}
+    {% if q.estado == 'perdida' %}<button class="inv-btn suave" id="btnReabrir">↺ Volver a abrir</button>{% endif %}
+  </div>
+  {% else %}
+  {# ===== Cotización abierta: se edita ===== #}
+  <div class="tabla" style="padding:14px; margin-bottom:12px">
+    <div class="rejilla">
+      <label class="campo" style="grid-column: span 2">Cliente
+        <input id="cliente" list="dlClientes" autocomplete="off" placeholder="Escriba para buscar" value="{{ q.cliente.nombre if q.cliente else '' }}"></label>
+      <label class="campo">Fecha<input id="fecha" type="date" value="{{ q.fecha }}"></label>
+    </div>
+    <datalist id="dlClientes"></datalist>
+    <div class="barra-acc" style="margin:8px 0 0"><small id="clienteDatos" style="color:var(--inv-gris)"></small>
+      <button class="inv-btn suave" id="btnClienteNuevo" type="button" style="min-height:36px">＋ Cliente nuevo</button></div>
+  </div>
+
+  <div class="tabla" id="lineas"></div>
+  <div class="barra-acc">
+    <button class="inv-btn suave" id="btnAgregar">＋ Agregar máquina</button>
+    <button class="inv-btn suave" id="btnTexto">＋ Otro ítem (texto)</button>
+  </div>
+
+  <div class="tabla" style="padding:14px">
+    <div class="rejilla">
+      <label class="campo">Transporte ($, déjelo en 0 si va a cargo del cliente)<input id="valor_transporte" inputmode="decimal" value="{{ (q.valor_transporte or 0)|int }}"></label>
+      <label class="campo">Condiciones de flete o transporte<input id="condiciones_flete" value="{{ q.condiciones_flete }}"></label>
+      <label class="campo">Destino<input id="destino" value="{{ q.destino }}" placeholder="Ciudad / departamento"></label>
+      <label class="campo">Forma de pago<input id="forma_pago" list="dlPago" value="{{ q.forma_pago }}"></label>
+      <label class="campo">Tiempo de entrega<input id="tiempo_entrega" value="{{ q.tiempo_entrega }}"></label>
+      <label class="campo">Garantía<input id="garantia" value="{{ q.garantia }}"></label>
+      <label class="campo">Vigencia de la oferta<input id="vigencia" value="{{ q.vigencia }}"></label>
+    </div>
+    <datalist id="dlPago"><option value="DE CONTADO"><option value="70% ANTICIPADO 30% AL DESPACHO"><option value="50% ANTICIPADO 50% AL DESPACHO"><option value="CRÉDITO 30 DÍAS"></datalist>
+    <label class="campo" style="margin-top:10px">Nota (sale debajo de los ítems)<input id="nota" value="{{ q.nota }}"></label>
+    <label class="campo" style="margin-top:10px">Observaciones (características, motor incluido, etc.)<textarea id="observaciones" rows="3">{{ q.observaciones }}</textarea></label>
+    <details style="margin-top:10px"><summary style="cursor:pointer; color:var(--inv-gris)">Responsable de la cotización</summary>
+      <div class="rejilla" style="margin-top:8px">
+        <label class="campo">Responsable<input id="responsable" value="{{ q.responsable }}"></label>
+        <label class="campo">Cargo<input id="cargo" value="{{ q.cargo }}"></label>
+        <label class="campo">Email<input id="responsable_correo" value="{{ q.responsable_correo }}"></label>
+        <label class="campo">Móvil<input id="responsable_tel" value="{{ q.responsable_tel }}"></label>
+      </div></details>
+  </div>
+
+  <div class="tabla" style="padding:6px 14px; margin-top:12px" id="totales"></div>
+  <div class="barra-acc" style="justify-content:flex-end; margin-bottom:90px">
+    <span class="error" id="error"></span>
+    {% if q.id %}<button class="inv-btn suave" id="btnPerdida" style="color:#b91c1c">No se dio</button>{% endif %}
+    <button class="inv-btn primario" id="btnGuardar" style="min-width:200px">💾 Guardar cotización</button>
+  </div>
+  {% endif %}
+</div>
+
+<template id="tplLinea">
+  <div class="fila linea" style="grid-template-columns: 1fr">
+    <div class="rejilla" style="grid-template-columns: minmax(220px, 2fr) 80px 150px 110px auto">
+      <label class="campo lProd">Máquina de la lista<select class="producto"></select></label>
+      <label class="campo">Cant.<input class="cantidad" inputmode="numeric" value="1"></label>
+      <label class="campo">Valor unitario sin IVA<input class="valor" inputmode="decimal"></label>
+      <label class="campo">IVA<select class="iva">{% for k, v in IVAS.items() %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select></label>
+      <button type="button" class="inv-btn suave quitar" aria-label="Quitar" style="align-self:end; min-height:44px">🗑️</button>
+    </div>
+    <label class="campo">Descripción (así sale en la cotización)<input class="descripcion"></label>
+    <small class="ayuda"></small>
+  </div>
+</template>
+
+<dialog class="inv-dialog" id="dlgCliente">
+  <form method="dialog" id="formCliente">
+    <h2>Cliente nuevo</h2>
+    <label>Nombre o empresa<input id="cNombre" required></label>
+    <div class="fila2"><label>NIT o cédula<input id="cNit"></label><label>Teléfono<input id="cTel" inputmode="tel"></label></div>
+    <label>Dirección<input id="cDir"></label>
+    <div class="fila2"><label>Municipio<input id="cMun"></label><label>Departamento<input id="cDep"></label></div>
+    <label>Correo<input id="cCorreo" type="email"></label>
+    <div class="error" id="cError"></div>
+    <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog class="inv-dialog" id="dlgVenta">
+  <form method="dialog" id="formVenta">
+    <h2>El cliente aceptó</h2>
+    <p class="sub">La cotización pasa a venta y le llega a producción para programarla.</p>
+    <label>Fecha de entrega comprometida<input id="vEntrega" type="date" value="{{ entrega_sugerida }}" required></label>
+    <small style="color:var(--inv-gris)">Maquinaria normal: 5 días hábiles. Proyectos: según materiales y producción.</small>
+    <label>Forma de pago<input id="vPago" list="dlPago" value="{{ q.forma_pago }}"></label>
+    <div class="fila2"><label>Anticipo recibido ($)<input id="vAnticipo" inputmode="decimal"></label>
+      <label style="display:flex; gap:8px; align-items:center; margin-top:24px"><input type="checkbox" id="vCredito" style="width:22px;height:22px"> Tiene crédito</label></div>
+    <label>Nota para producción (opcional)<input id="vNota" placeholder="Ej.: con motor, entregar en bodega del cliente"></label>
+    <div class="error" id="vError"></div>
+    <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Pasar a venta</button></div>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const COT = {{ q.id|tojson }};
+  const post = (accion, extra) => invPost('/ventas/cotizacion/' + COT + '/estado', Object.assign({ accion }, extra || {}));
+  const cop = $('btnCopiar');
+  if (cop) cop.onclick = async () => { const r = await post('copiar'); if (r.ok) location.href = '/ventas/cotizacion/' + r.datos.id; else alert(r.error); };
+  const desp = $('btnDespachada');
+  if (desp) desp.onclick = async () => { if (!confirm('¿Ya se despachó al cliente?')) return; const r = await post('despachada'); if (r.ok) location.reload(); else alert(r.error); };
+  const reab = $('btnReabrir');
+  if (reab) reab.onclick = async () => { const r = await post('reabrir'); if (r.ok) location.reload(); else alert(r.error); };
+  if (!{{ 'true' if abierta else 'false' }}) return;
+
+  const PRODUCTOS = {{ productos_json|safe }};
+  const CLIENTES = {{ clientes_json|safe }};
+  const LINEAS = {{ lineas_json|safe }};
+  let clienteId = {{ q.cliente_id|tojson }};
+
+  // Clientes
+  const dl = $('dlClientes');
+  const etiqueta = c => c.nombre + (c.municipio ? ' · ' + c.municipio : '') + (c.nit ? ' · ' + c.nit : '');
+  function pintarClientes() { dl.innerHTML = ''; CLIENTES.forEach(c => { const o = document.createElement('option'); o.value = etiqueta(c); dl.appendChild(o); }); }
+  pintarClientes();
+  function mostrarCliente() {
+    const c = CLIENTES.find(x => x.id === clienteId);
+    $('clienteDatos').textContent = c ? [c.nit && 'NIT ' + c.nit, c.direccion, c.municipio, c.departamento, c.telefono].filter(Boolean).join(' · ') || 'Sin datos: complételos en Clientes' : '';
+    if (c && !$('destino').value) $('destino').value = [c.municipio, c.departamento].filter(Boolean).join('/').toUpperCase();
+  }
+  if (clienteId) { const c = CLIENTES.find(x => x.id === clienteId); if (c) $('cliente').value = etiqueta(c); }
+  mostrarCliente();
+  $('cliente').addEventListener('input', () => { const c = CLIENTES.find(x => etiqueta(x) === $('cliente').value || x.nombre === $('cliente').value); clienteId = c ? c.id : null; mostrarCliente(); });
+  $('btnClienteNuevo').onclick = () => { $('cNombre').value = $('cliente').value && !clienteId ? $('cliente').value : ''; $('cError').textContent = ''; $('dlgCliente').showModal(); };
+  $('formCliente').addEventListener('submit', async e => {
+    e.preventDefault();
+    const datos = { nombre: $('cNombre').value, nit: $('cNit').value, telefono: $('cTel').value, direccion: $('cDir').value,
+                    municipio: $('cMun').value, departamento: $('cDep').value, correo: $('cCorreo').value };
+    const r = await invPost('/ventas/clientes', datos);
+    if (!r.ok) { $('cError').textContent = r.error; return; }
+    CLIENTES.push(Object.assign({ id: r.datos.id }, datos)); pintarClientes();
+    clienteId = r.datos.id; $('cliente').value = etiqueta(CLIENTES[CLIENTES.length - 1]); mostrarCliente(); $('dlgCliente').close();
+  });
+
+  // Líneas
+  const ivaPct = { excluido: 0, exento: 0, '5': 0.05, '19': 0.19 };
+  const opciones = () => {
+    let h = '<option value="">— Escoja la máquina —</option>', cat = null;
+    PRODUCTOS.forEach(p => {
+      if (p.categoria !== cat) { if (cat !== null) h += '</optgroup>'; cat = p.categoria; h += '<optgroup label="' + cat + '">'; }
+      h += '<option value="' + p.id + '">' + p.referencia + (p.variante ? ' · ' + p.variante : '') + ' — ' + pesos2(p.precio_lista).replace(',00', '') + '</option>';
+    });
+    return h + '</optgroup>';
+  };
+  function agregar(l, libre) {
+    const f = $('tplLinea').content.firstElementChild.cloneNode(true);
+    const sel = f.querySelector('.producto');
+    sel.innerHTML = opciones();
+    if (libre) f.querySelector('.lProd').style.visibility = 'hidden';
+    if (l) {
+      sel.value = l.producto_id || ''; f.querySelector('.descripcion').value = l.descripcion;
+      f.querySelector('.cantidad').value = l.cantidad; f.querySelector('.valor').value = Number(l.valor_unitario).toFixed(2).replace('.', ',');
+      f.querySelector('.iva').value = l.iva;
+      if (!l.producto_id) f.querySelector('.lProd').style.visibility = 'hidden';
+    }
+    sel.onchange = () => {
+      const p = PRODUCTOS.find(x => String(x.id) === sel.value);
+      if (!p) return;
+      f.querySelector('.descripcion').value = p.nombre + (p.variante && !/^(Motor incluido|Motor incorporado|)$/.test(p.variante) ? ' · ' + p.variante.toUpperCase() : '');
+      f.querySelector('.valor').value = Number(p.base).toFixed(2).replace('.', ',');
+      f.querySelector('.iva').value = p.iva;
+      calcular();
+    };
+    f.querySelectorAll('input, select').forEach(i => i.addEventListener('input', calcular));
+    f.querySelector('.quitar').onclick = () => { f.remove(); calcular(); };
+    $('lineas').appendChild(f);
+    calcular();
+    return f;
+  }
+  function leer() {
+    return [...document.querySelectorAll('.linea')].map(f => ({ producto_id: f.querySelector('.producto').value || null,
+      descripcion: f.querySelector('.descripcion').value, cantidad: f.querySelector('.cantidad').value,
+      valor_unitario: String(numCo(f.querySelector('.valor').value)), iva: f.querySelector('.iva').value }));
+  }
+  function calcular() {
+    let sub = 0; const ivas = {};
+    document.querySelectorAll('.linea').forEach(f => {
+      const v = numCo(f.querySelector('.cantidad').value) * numCo(f.querySelector('.valor').value);
+      const iva = f.querySelector('.iva').value; sub += v;
+      if (ivaPct[iva]) ivas[iva] = (ivas[iva] || 0) + v * ivaPct[iva];
+      const p = PRODUCTOS.find(x => String(x.id) === f.querySelector('.producto').value);
+      f.querySelector('.ayuda').textContent = 'Valor total: ' + pesos2(v) + (p ? ' · Precio de lista ' + pesos2(p.precio_lista).replace(',00', '') + ' con IVA' + (p.maquina ? ' · Producción: ' + p.maquina : ' · No pasa por producción') : '');
+    });
+    const tr = numCo($('valor_transporte').value);
+    const total = sub + Object.values(ivas).reduce((a, b) => a + b, 0) + tr;
+    $('totales').innerHTML = '<div class="fila" style="grid-template-columns:1fr auto"><span>Subtotal</span><b>' + pesos2(sub) + '</b></div>' +
+      Object.keys(ivas).sort().map(k => '<div class="fila" style="grid-template-columns:1fr auto"><span>IVA del ' + k + '%</span><b>' + pesos2(ivas[k]) + '</b></div>').join('') +
+      (tr ? '<div class="fila" style="grid-template-columns:1fr auto"><span>Transporte</span><b>' + pesos2(tr) + '</b></div>' : '') +
+      '<div class="fila" style="grid-template-columns:1fr auto"><b>Total</b><b style="font-size:1.35rem">' + pesos2(total) + '</b></div>';
+  }
+  $('valor_transporte').addEventListener('input', calcular);
+  LINEAS.forEach(l => agregar(l));
+  if (!LINEAS.length) agregar();
+  $('btnAgregar').onclick = () => agregar().querySelector('.producto').focus();
+  $('btnTexto').onclick = () => agregar(null, true).querySelector('.descripcion').focus();
+
+  const campos = ['fecha', 'destino', 'forma_pago', 'tiempo_entrega', 'garantia', 'vigencia', 'condiciones_flete', 'valor_transporte', 'nota',
+                  'observaciones', 'responsable', 'cargo', 'responsable_correo', 'responsable_tel'];
+  async function guardar() {
+    const datos = { id: COT, cliente_id: clienteId, lineas: leer() };
+    campos.forEach(k => datos[k] = $(k).value);
+    datos.valor_transporte = String(numCo($('valor_transporte').value));
+    return invPost('/ventas/cotizacion', datos);
+  }
+  $('btnGuardar').onclick = async () => {
+    $('error').textContent = '';
+    const r = await guardar();
+    if (r.ok) location.href = '/ventas/cotizacion/' + r.datos.id; else $('error').textContent = r.error;
+  };
+  const per = $('btnPerdida');
+  if (per) per.onclick = async () => { const m = prompt('¿Por qué no se dio? (precio, tiempo, compró en otro lado…)'); if (m === null) return; const r = await post('perdida', { motivo: m }); if (r.ok) location.reload(); else alert(r.error); };
+  const ven = $('btnVenta');
+  if (ven) ven.onclick = async () => {
+    const r = await guardar(); if (!r.ok) { $('error').textContent = r.error; return; }
+    $('vError').textContent = ''; $('dlgVenta').showModal();
+  };
+  $('formVenta').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await invPost('/ventas/cotizacion/' + COT + '/venta', { fecha_entrega: $('vEntrega').value, forma_pago: $('vPago').value,
+      anticipo: $('vAnticipo').value ? String(numCo($('vAnticipo').value)) : '', credito: $('vCredito').checked, venta_nota: $('vNota').value });
+    if (r.ok) location.reload(); else $('vError').textContent = r.error;
+  });
+})();
+</script>
+{% endblock %}

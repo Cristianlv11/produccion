@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🧾 Cotizaciones y ventas</h1>
+      <p class="inv-sub">Cotice con la lista de precios; cuando el cliente acepte, pásela a venta y le llega a producción para programarla.</p>
+    </div>
+    <div class="inv-acciones"><a class="inv-btn primario" href="/ventas/cotizacion/nueva">＋ Nueva cotización</a></div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <div class="inv-resumen">
+    <div class="inv-dato"><small>Cotizaciones abiertas</small><b>{{ pesos(valor_abiertas) }}</b></div>
+    <div class="inv-dato"><small>Ventas por despachar</small><b>{{ pesos(valor_ventas) }}</b></div>
+    <div class="inv-dato {{ 'aviso' if por_programar else '' }}"><small>Esperando producción</small><b>{{ por_programar }}</b></div>
+    <div class="inv-dato {{ 'aviso' if listas else '' }}"><small>Listas para despachar</small><b>{{ listas }}</b></div>
+  </div>
+
+  <div class="inv-chips">
+    <a class="{{ 'activo' if ver == 'abiertas' else '' }}" href="?ver=abiertas">Abiertas ({{ cuenta.abiertas }})</a>
+    <a class="{{ 'activo' if ver == 'ventas' else '' }}" href="?ver=ventas">Ventas en curso ({{ cuenta.ventas }})</a>
+    <a class="{{ 'activo' if ver == 'despachadas' else '' }}" href="?ver=despachadas">Despachadas ({{ cuenta.despachadas }})</a>
+    <a class="{{ 'activo' if ver == 'perdidas' else '' }}" href="?ver=perdidas">No se dieron ({{ cuenta.perdidas }})</a>
+  </div>
+
+  {% if not lista %}<div class="vacio">{{ {'abiertas': 'No hay cotizaciones abiertas. Toque «＋ Nueva cotización».', 'ventas': 'No hay ventas en curso.', 'despachadas': 'Todavía no hay ventas despachadas.', 'perdidas': 'Ninguna.'}[ver] }}</div>{% endif %}
+  <div class="inv-lista">
+    {% for x in lista %}
+    <a class="inv-mat" href="/ventas/cotizacion/{{ x.id }}" style="text-decoration:none;color:inherit">
+      <div class="inv-mat-top"><span class="cod">N.º {{ x.numero }}</span><span>{{ x.fecha }}</span></div>
+      <div class="inv-mat-nombre">{{ x.cliente }}{% if x.municipio %} <small style="color:var(--inv-gris)">· {{ x.municipio }}</small>{% endif %}</div>
+      <div class="inv-mat-nota">{{ x.resumen }}</div>
+      <div class="inv-mat-stock"><b style="font-size:1.4rem">{{ pesos(x.total) }}</b></div>
+      <div>
+        {% if x.grupo == 'ventas' %}
+          {% if x.produccion == 'programar' %}<span class="chip ambar">Esperando producción</span>
+          {% elif x.produccion == 'produccion' %}<span class="chip azul">En producción</span>
+          {% elif x.produccion == 'lista' %}<span class="chip verde">✓ Lista para despachar</span>{% endif %}
+          {% if x.entrega %}<span class="chip {{ 'rojo' if x.atrasada else 'gris' }}">Entrega {{ x.entrega }}</span>{% endif %}
+        {% elif x.grupo == 'despachadas' %}<span class="chip verde">Despachada {{ x.despachada }}</span>{% endif %}
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

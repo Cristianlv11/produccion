@@ -67,6 +67,7 @@
                                     <option value="supervisor">Supervisor (registra por cortes en la app)</option>
                                     <option value="inventario">Inventario (almacén)</option>
                                     <option value="compras">Compras</option>
+                                    <option value="ventas">Ventas</option>
                                     <option value="jefe_tickets">Jefe de Tickets</option>
                                     <option value="admin">Admin</option>
                                 </select>
@@ -163,6 +164,8 @@
                                     <span class="badge bg-success">Inventario</span>
                                 {% elif u[2] == 'compras' %}
                                     <span class="badge bg-warning text-dark">Compras</span>
+                                {% elif u[2] == 'ventas' %}
+                                    <span class="badge bg-info text-dark">Ventas</span>
                                 {% else %}
                                     <span class="badge bg-secondary">Operario</span>
                                 {% endif %}
