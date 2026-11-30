@@ -2,25 +2,27 @@
 
 {% block content %}
 {% set abierta = q.estado == 'abierta' %}
+{% set pedido = q.tipo == 'pedido' %}
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      <a class="volver" href="/ventas">&larr; Cotizaciones</a>
-      <h1>🧾 Cotización N.º {{ q.numero }}{% if q.cliente %} · {{ q.cliente.nombre }}{% endif %}</h1>
+      <a class="volver" href="/ventas">&larr; Cotizaciones y ventas</a>
+      <h1>{% if pedido %}📦 Pedido N.º{% else %}🧾 Cotización N.º{% endif %} {{ q.numero }}{% if q.cliente %} · {{ q.cliente.nombre }}{% endif %}</h1>
       <p class="inv-sub">
         {% if q.estado == 'abierta' %}<span class="chip gris">Abierta</span>
         {% elif q.estado == 'venta' and q.despachada %}<span class="chip verde">Venta · despachada el {{ q.despachada.strftime('%d/%m/%Y') }}</span>
-        {% elif q.estado == 'venta' %}<span class="chip azul">Venta confirmada el {{ q.fecha_venta.strftime('%d/%m/%Y') }}</span>
+        {% elif q.estado == 'venta' %}<span class="chip azul">{{ 'Pedido' if pedido else 'Venta' }} confirmado el {{ q.fecha_venta.strftime('%d/%m/%Y') }}</span>
         {% else %}<span class="chip rojo">No se dio{% if q.motivo_perdida %}: {{ q.motivo_perdida }}{% endif %}</span>{% endif %}
-        {% if q.estado == 'venta' and q.fecha_entrega %} · Entrega comprometida: <b>{{ q.fecha_entrega.strftime('%d/%m/%Y') }}</b>{% endif %}
+        {% if q.estado == 'venta' and q.fecha_entrega %} · Lista en planta para: <b>{{ q.fecha_entrega.strftime('%d/%m/%Y') }}</b>{% endif %}
+        {% if q.estado == 'venta' and q.despacho_fecha and not q.despachada %} · 🚚 Despacho: <b>{{ q.despacho_fecha.strftime('%d/%m/%Y') }}</b>{% endif %}
         {% if q.estado == 'venta' and q.anticipo %} · Anticipo {{ pesos(q.anticipo) }}{% endif %}
         {% if q.estado == 'venta' and q.credito %} · A crédito{% endif %}
       </p>
     </div>
     <div class="inv-acciones">
-      {% if q.id %}<a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}/imprimir" target="_blank">🖨️ PDF</a>
-      <button class="inv-btn suave" id="btnCopiar">⧉ Copiar</button>{% endif %}
-      {% if q.id and abierta %}<button class="inv-btn primario" id="btnVenta">✔ El cliente aceptó</button>{% endif %}
+      {% if q.id and not pedido %}<a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}/imprimir" target="_blank">🖨️ PDF</a>{% endif %}
+      {% if q.id %}<button class="inv-btn suave" id="btnCopiar">⧉ Copiar</button>{% endif %}
+      {% if q.id and abierta and not pedido %}<button class="inv-btn primario" id="btnVenta">✔ El cliente aceptó</button>{% endif %}
     </div>
   </div>
 
@@ -45,6 +47,31 @@
     <div class="fila" style="grid-template-columns: 1fr auto"><b>Total</b><b style="font-size:1.3rem">{{ pesos2(q.totales.total) }}</b></div>
   </div>
   {% if q.venta_nota %}<p class="inv-sub">📝 {{ q.venta_nota }}</p>{% endif %}
+  {% if q.estado == 'venta' and not q.despachada %}
+  {# ===== Despacho: qué se espera, fecha acordada y el porqué de cada cambio ===== #}
+  <div class="tabla" style="padding:14px; margin-top:12px">
+    <h2 style="margin:0 0 4px; font-size:1.15rem">🚚 Despacho</h2>
+    <p class="inv-sub" style="margin:0 0 10px">Anote qué falta para despachar y la fecha que se acordó con el cliente. Si la fecha se corre, escoja el motivo: queda en el historial.</p>
+    <div class="rejilla">
+      <label class="campo">¿Qué se espera?<select id="dEspera"><option value="">— Nada, listo para despachar —</option>
+        {% for e in esperas %}<option {{ 'selected' if q.despacho_espera == e else '' }}>{{ e }}</option>{% endfor %}</select></label>
+      <label class="campo">Fecha de despacho acordada<input id="dFecha" type="date" value="{{ q.despacho_fecha or '' }}"></label>
+      <label class="campo" style="grid-column: span 2">Nota (opcional)<input id="dNota" placeholder="Ej.: el cliente confirma el viernes; falta el cargador"></label>
+    </div>
+    <div class="barra-acc" style="justify-content:flex-end; margin:8px 0 0"><span class="error" id="dError"></span>
+      <button class="inv-btn suave" id="btnDespacho">Guardar despacho</button></div>
+    {% if q.despacho_log %}
+    <details style="margin-top:8px" open><summary style="cursor:pointer; color:var(--inv-gris)">Historial del despacho</summary>
+      {% for h in q.despacho_log %}<div style="padding:4px 0; border-bottom:1px solid #eef2ea; font-size:.92rem">
+        <b>{{ h.cuando }}</b> · {{ h.espera or 'Sin espera' }}{% if h.fecha %} · despacho {{ h.fecha }}{% endif %}{% if h.nota %} · {{ h.nota }}{% endif %}
+        <small style="color:var(--inv-gris)"> ({{ h.usuario }})</small></div>{% endfor %}
+    </details>{% endif %}
+  </div>
+  {% elif q.despacho_log %}
+  <details class="inv-sub" style="margin-top:8px"><summary style="cursor:pointer">Historial del despacho</summary>
+    {% for h in q.despacho_log %}<div>{{ h.cuando }} · {{ h.espera or 'Sin espera' }}{% if h.fecha %} · {{ h.fecha }}{% endif %}{% if h.nota %} · {{ h.nota }}{% endif %} ({{ h.usuario }})</div>{% endfor %}
+  </details>
+  {% endif %}
   <div class="barra-acc" style="justify-content:flex-end">
     {% if q.estado == 'venta' and not q.despachada %}<button class="inv-btn primario" id="btnDespachada">🚚 Marcar como despachada</button>{% endif %}
     {% if q.estado == 'perdida' %}<button class="inv-btn suave" id="btnReabrir">↺ Volver a abrir</button>{% endif %}
@@ -93,8 +120,12 @@
   <div class="tabla" style="padding:6px 14px; margin-top:12px" id="totales"></div>
   <div class="barra-acc" style="justify-content:flex-end; margin-bottom:90px">
     <span class="error" id="error"></span>
+    {% if pedido %}
+    <button class="inv-btn primario" id="btnPedido" style="min-width:200px">✔ Guardar pedido</button>
+    {% else %}
     {% if q.id %}<button class="inv-btn suave" id="btnPerdida" style="color:#b91c1c">No se dio</button>{% endif %}
     <button class="inv-btn primario" id="btnGuardar" style="min-width:200px">💾 Guardar cotización</button>
+    {% endif %}
   </div>
   {% endif %}
 </div>
@@ -129,17 +160,20 @@
 
 <dialog class="inv-dialog" id="dlgVenta">
   <form method="dialog" id="formVenta">
-    <h2>El cliente aceptó</h2>
-    <p class="sub">La cotización pasa a venta y le llega a producción para programarla.</p>
-    <label>Fecha de entrega comprometida<input id="vEntrega" type="date" value="{{ entrega_sugerida }}" required></label>
-    <small style="color:var(--inv-gris)">Maquinaria normal: 5 días hábiles. Proyectos: según materiales y producción.</small>
+    <h2>{{ 'Confirmar el pedido' if pedido else 'El cliente aceptó' }}</h2>
+    <p class="sub">{{ 'El pedido' if pedido else 'La cotización pasa a venta y' }} le llega a producción para programarlo.</p>
+    <label>¿Para cuándo debe estar lista en planta?<input id="vEntrega" type="date" value="{{ entrega_sugerida }}" required></label>
+    <div class="barra-acc" style="margin:4px 0 0; gap:6px">
+      {% for n, f in plazos.items() %}<button type="button" class="inv-btn suave plazo" data-fecha="{{ f }}" style="min-height:36px">{{ n }} días</button>{% endfor %}
+    </div>
+    <small style="color:var(--inv-gris)">Días hábiles. Maquinaria normal: 5. Proyectos: según materiales y producción. El despacho se acuerda aparte con el cliente.</small>
     <label>Forma de pago<input id="vPago" list="dlPago" value="{{ q.forma_pago }}"></label>
     <div class="fila2"><label>Anticipo recibido ($)<input id="vAnticipo" inputmode="decimal"></label>
       <label style="display:flex; gap:8px; align-items:center; margin-top:24px"><input type="checkbox" id="vCredito" style="width:22px;height:22px"> Tiene crédito</label></div>
     <label>Nota para producción (opcional)<input id="vNota" placeholder="Ej.: con motor, entregar en bodega del cliente"></label>
     <div class="error" id="vError"></div>
     <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
-      <button type="submit" class="inv-btn primario">Pasar a venta</button></div>
+      <button type="submit" class="inv-btn primario">{{ 'Confirmar pedido' if pedido else 'Pasar a venta' }}</button></div>
   </form>
 </dialog>
 
@@ -154,7 +188,16 @@
   if (desp) desp.onclick = async () => { if (!confirm('¿Ya se despachó al cliente?')) return; const r = await post('despachada'); if (r.ok) location.reload(); else alert(r.error); };
   const reab = $('btnReabrir');
   if (reab) reab.onclick = async () => { const r = await post('reabrir'); if (r.ok) location.reload(); else alert(r.error); };
+  const bDesp = $('btnDespacho');
+  if (bDesp) bDesp.onclick = async () => {
+    $('dError').textContent = '';
+    const r = await post('despacho', { espera: $('dEspera').value, fecha: $('dFecha').value, nota: $('dNota').value });
+    if (r.ok) location.reload(); else $('dError').textContent = r.error;
+  };
+  document.querySelectorAll('.plazo').forEach(b => b.onclick = () => { $('vEntrega').value = b.dataset.fecha; });
   if (!{{ 'true' if abierta else 'false' }}) return;
+  const TIPO = {{ q.tipo|tojson }};
+  let cotId = COT;
 
   const PRODUCTOS = {{ productos_json|safe }};
   const CLIENTES = {{ clientes_json|safe }};
@@ -250,15 +293,23 @@
   const campos = ['fecha', 'destino', 'forma_pago', 'tiempo_entrega', 'garantia', 'vigencia', 'condiciones_flete', 'valor_transporte', 'nota',
                   'observaciones', 'responsable', 'cargo', 'responsable_correo', 'responsable_tel'];
   async function guardar() {
-    const datos = { id: COT, cliente_id: clienteId, lineas: leer() };
+    const datos = { id: cotId, tipo: TIPO, cliente_id: clienteId, lineas: leer() };
     campos.forEach(k => datos[k] = $(k).value);
     datos.valor_transporte = String(numCo($('valor_transporte').value));
     return invPost('/ventas/cotizacion', datos);
   }
-  $('btnGuardar').onclick = async () => {
+  const bGuardar = $('btnGuardar');
+  if (bGuardar) bGuardar.onclick = async () => {
     $('error').textContent = '';
     const r = await guardar();
     if (r.ok) location.href = '/ventas/cotizacion/' + r.datos.id; else $('error').textContent = r.error;
+  };
+  const bPedido = $('btnPedido');
+  if (bPedido) bPedido.onclick = async () => {
+    $('error').textContent = '';
+    const r = await guardar(); if (!r.ok) { $('error').textContent = r.error; return; }
+    cotId = r.datos.id;
+    $('vError').textContent = ''; $('dlgVenta').showModal();
   };
   const per = $('btnPerdida');
   if (per) per.onclick = async () => { const m = prompt('¿Por qué no se dio? (precio, tiempo, compró en otro lado…)'); if (m === null) return; const r = await post('perdida', { motivo: m }); if (r.ok) location.reload(); else alert(r.error); };
@@ -269,9 +320,9 @@
   };
   $('formVenta').addEventListener('submit', async e => {
     e.preventDefault();
-    const r = await invPost('/ventas/cotizacion/' + COT + '/venta', { fecha_entrega: $('vEntrega').value, forma_pago: $('vPago').value,
+    const r = await invPost('/ventas/cotizacion/' + cotId + '/venta', { fecha_entrega: $('vEntrega').value, forma_pago: $('vPago').value,
       anticipo: $('vAnticipo').value ? String(numCo($('vAnticipo').value)) : '', credito: $('vCredito').checked, venta_nota: $('vNota').value });
-    if (r.ok) location.reload(); else $('vError').textContent = r.error;
+    if (r.ok) location.href = '/ventas/cotizacion/' + cotId; else $('vError').textContent = r.error;
   });
 })();
 </script>
