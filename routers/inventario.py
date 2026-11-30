@@ -10,7 +10,7 @@ Inventario del almacén (perfil de Carlos, rol «inventario»; el admin también
 
 La carga inicial sale de los Excel de Carlos (scripts/importar_inventario.py).
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -99,6 +99,7 @@ TEXTOS_IMPORTADOS = {
     "imp_devuelta": "Devuelta a fundición",
     "imp_sale_mecanizado": "Salió a mecanizado",
     "imp_llega_mecanizado": "Llegó de mecanizado",
+    "ajuste": "Ajuste de conteo",
 }
 
 
@@ -480,6 +481,11 @@ def ver_fundicion(request: Request):
         "sin_procesar": r[4], "en_mecanizado": r[5], "arreglar": r[6], "devolver": r[7], "en_planta": r[8],
         "nota": r[9] or "",
     } for r in c.fetchall()]
+    c.execute("""SELECT DISTINCT ON (pieza_id) pieza_id, tipo, cantidad FROM inv_movs_piezas
+                 WHERE NOT COALESCE(importado, FALSE) AND creado > NOW() - INTERVAL '7 days' ORDER BY pieza_id, id DESC""")
+    ultimos = {r[0]: f"{MOVS_PIEZA[r[1]][0]} · {fmt(r[2])}" for r in c.fetchall() if r[1] in MOVS_PIEZA}
+    for p in piezas:
+        p["ultimo"] = ultimos.get(p["id"], "")
     c.execute("""SELECT v.fecha, COALESCE(p.nombre || COALESCE(' ' || p.medida, ''), v.pieza_texto), v.tipo, v.cantidad,
                         v.taller, v.nota, v.importado
                  FROM inv_movs_piezas v LEFT JOIN inv_piezas p ON p.id = v.pieza_id
@@ -515,9 +521,10 @@ async def mover_pieza(request: Request):
     if not fila:
         conn.close()
         raise HTTPException(status_code=404, detail="Pieza no encontrada")
-    if de and cantidad > fila[1] and not datos.get("forzar"):
+    if de and cantidad > fila[1]:
         conn.close()
-        raise HTTPException(status_code=409, detail=f"En «{NOMBRE_ESTADO[de]}» solo hay {fmt(fila[1])}. ¿Moverlas de todas formas?")
+        raise HTTPException(status_code=400, detail=f"En «{NOMBRE_ESTADO[de]}» solo hay {fmt(fila[1])}. Si en realidad hay otra "
+                                                    f"cantidad, primero toque «🔢 Ajustar conteo» y ponga lo que hay de verdad.")
     if de:
         c.execute(f"UPDATE inv_piezas SET {de} = {de} - %s WHERE id = %s", (cantidad, pieza_id))
     if a:
@@ -529,6 +536,71 @@ async def mover_pieza(request: Request):
     conn.commit()
     conn.close()
     return {"ok": True}
+
+
+@router.post("/inventario/fundicion/pieza/{pieza_id}/ajustar")
+async def ajustar_pieza(request: Request, pieza_id: int):
+    """Conteo físico: se escribe lo que hay de verdad en cada casilla y queda registrado como ajuste."""
+    _permitido(request)
+    datos = await request.json()
+    conn = db()
+    c = conn.cursor()
+    columnas = [k for k, _ in ESTADOS_PIEZA]
+    c.execute(f"SELECT {', '.join(columnas)} FROM inv_piezas WHERE id = %s FOR UPDATE", (pieza_id,))
+    fila = c.fetchone()
+    if not fila:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Pieza no encontrada")
+    cambios, nuevos = [], {}
+    for col, antes in zip(columnas, fila):
+        if str(datos.get(col, "")).strip() == "":
+            continue
+        nuevo = _num(datos[col], NOMBRE_ESTADO[col], positivo=False)
+        if nuevo < 0:
+            conn.close()
+            raise HTTPException(status_code=400, detail=f"«{NOMBRE_ESTADO[col]}» no puede quedar en negativo")
+        if nuevo != antes:
+            nuevos[col] = nuevo
+            cambios.append(f"{NOMBRE_ESTADO[col]}: {fmt(antes)} → {fmt(nuevo)}")
+    if not cambios:
+        conn.close()
+        return {"ok": True, "sin_cambio": True}
+    c.execute(f"UPDATE inv_piezas SET {', '.join(f'{k} = %s' for k in nuevos)} WHERE id = %s", list(nuevos.values()) + [pieza_id])
+    nota = "; ".join(cambios) + (f" · {datos['nota'].strip()[:120]}" if (datos.get("nota") or "").strip() else "")
+    c.execute("""INSERT INTO inv_movs_piezas (pieza_id, tipo, cantidad, nota, fecha, usuario) VALUES (%s,'ajuste',%s,%s,%s,%s)""",
+              (pieza_id, sum(nuevos.values(), Decimal(0)) - sum((fila[columnas.index(k)] for k in nuevos), Decimal(0)),
+               nota[:300], datetime.now(TZ).date(), request.session.get("username")))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@router.post("/inventario/fundicion/pieza/{pieza_id}/deshacer")
+def deshacer_movimiento_pieza(request: Request, pieza_id: int):
+    """Deshace el último movimiento de la pieza (de los últimos 7 días), por si se registró mal."""
+    _permitido(request)
+    conn = db()
+    c = conn.cursor()
+    c.execute("""SELECT id, tipo, cantidad FROM inv_movs_piezas WHERE pieza_id = %s AND NOT COALESCE(importado, FALSE)
+                 ORDER BY id DESC LIMIT 1""", (pieza_id,))
+    m = c.fetchone()
+    if not m or m[1] not in MOVS_PIEZA:
+        conn.close()
+        raise HTTPException(status_code=400, detail="El último registro de esta pieza no se puede deshacer (si fue un ajuste de conteo, vuelva a ajustar)")
+    c.execute("SELECT creado FROM inv_movs_piezas WHERE id = %s", (m[0],))
+    creado = c.fetchone()[0]
+    if creado and creado < datetime.now() - timedelta(days=7):
+        conn.close()
+        raise HTTPException(status_code=400, detail="Ese movimiento tiene más de una semana: corríjalo con «Ajustar conteo»")
+    _, de, a = MOVS_PIEZA[m[1]]
+    if a:
+        c.execute(f"UPDATE inv_piezas SET {a} = {a} - %s WHERE id = %s", (m[2], pieza_id))
+    if de:
+        c.execute(f"UPDATE inv_piezas SET {de} = {de} + %s WHERE id = %s", (m[2], pieza_id))
+    c.execute("DELETE FROM inv_movs_piezas WHERE id = %s", (m[0],))
+    conn.commit()
+    conn.close()
+    return {"ok": True, "deshecho": f"{MOVS_PIEZA[m[1]][0]} · {fmt(m[2])}"}
 
 
 @router.post("/inventario/fundicion/pieza")

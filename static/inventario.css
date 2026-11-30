@@ -156,3 +156,4 @@ body.en-app .container { padding-top: 12px; }
   .inv-dato { flex: 0 0 auto; min-width: 140px; scroll-snap-align: start; padding: 10px 12px; }
   .inv-dato b { font-size: 1.2rem; }
 }
+.inv-pieza-mas { display: flex; gap: 8px; } .inv-pieza-mas .inv-btn { flex: 1; min-height: 42px; }

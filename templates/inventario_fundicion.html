@@ -29,6 +29,10 @@
         {% endfor %}
       </div>
       <button class="inv-btn primario btnMover" type="button">↔️ Mover piezas</button>
+      <div class="inv-pieza-mas">
+        <button class="inv-btn suave btnAjustar" type="button">🔢 Ajustar conteo</button>
+        {% if p.ultimo %}<button class="inv-btn suave btnDeshacer" type="button" data-ultimo="{{ p.ultimo }}" title="Deshacer: {{ p.ultimo }}">↶ Deshacer</button>{% endif %}
+      </div>
     </article>
   {% endfor %}
   </div>
@@ -78,6 +82,23 @@
   </form>
 </dialog>
 
+<dialog class="inv-dialog" id="dlgAjuste">
+  <form method="dialog" id="formAjuste">
+    <h2>🔢 Ajustar conteo</h2>
+    <p class="sub" id="ajustePieza"></p>
+    <p class="sub">Escriba cuántas hay de verdad en cada lugar. Queda registrado como ajuste en el historial.</p>
+    {% for k, _ in estados %}
+    <label>{{ cortos[k] }}<input class="grande ajuste" data-col="{{ k }}" inputmode="decimal"></label>
+    {% endfor %}
+    <label>¿Por qué? (opcional)<input id="ajusteNota" placeholder="Ej.: conteo físico, se habían registrado mal"></label>
+    <div class="error" id="ajusteError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar conteo</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog class="inv-dialog" id="dlgPieza">
   <form method="dialog" id="formPieza">
     <h2 id="piezaTitulo">Pieza nueva</h2>
@@ -98,15 +119,15 @@
 (function () {
   const $ = id => document.getElementById(id);
   const dlg = $('dlgMover');
-  let pieza = null, tipo = '', forzar = false;
+  let pieza = null, tipo = '';
   document.querySelectorAll('.opcion').forEach(b => b.addEventListener('click', () => {
-    tipo = b.dataset.tipo; forzar = false;
+    tipo = b.dataset.tipo;
     document.querySelectorAll('.opcion').forEach(x => x.classList.toggle('elegido', x === b));
     $('moverGuardar').textContent = 'Guardar'; $('moverError').textContent = '';
     $('moverCant').focus();
   }));
   document.querySelectorAll('.btnMover').forEach(b => b.addEventListener('click', () => {
-    pieza = b.closest('.inv-pieza'); tipo = ''; forzar = false;
+    pieza = b.closest('.inv-pieza'); tipo = '';
     document.querySelectorAll('.opcion').forEach(x => x.classList.remove('elegido'));
     $('moverPieza').textContent = pieza.dataset.nombre + ' ' + pieza.dataset.medida;
     ['moverCant', 'moverTaller', 'moverNota'].forEach(id => $(id).value = '');
@@ -119,11 +140,37 @@
     if (!tipo) { $('moverError').textContent = 'Toque primero qué pasó con las piezas'; return; }
     const r = await invPost('/inventario/fundicion/movimiento', {
       pieza_id: pieza.dataset.id, tipo, cantidad: $('moverCant').value, taller: $('moverTaller').value,
-      nota: $('moverNota').value, fecha: $('moverFecha').value, forzar,
+      nota: $('moverNota').value, fecha: $('moverFecha').value,
     });
-    if (r.estado === 409) { forzar = true; $('moverError').textContent = r.error; $('moverGuardar').textContent = 'Sí, mover igual'; return; }
     if (r.ok) location.reload(); else $('moverError').textContent = r.error;
   });
+
+  // Ajustar conteo: arranca con lo que dice el sistema (los negativos en blanco para que se vean)
+  let ajustando = null;
+  document.querySelectorAll('.btnAjustar').forEach(b => b.addEventListener('click', () => {
+    ajustando = b.closest('.inv-pieza');
+    $('ajustePieza').textContent = ajustando.dataset.nombre + ' ' + ajustando.dataset.medida;
+    document.querySelectorAll('.ajuste').forEach(i => {
+      const v = parseFloat(String(ajustando.dataset[i.dataset.col] || '0').replace(',', '.')) || 0;
+      i.value = v < 0 ? '' : String(v).replace('.', ',');
+      i.placeholder = v < 0 ? 'Estaba en ' + v + ': escriba lo real' : '';
+    });
+    $('ajusteNota').value = ''; $('ajusteError').textContent = '';
+    $('dlgAjuste').showModal();
+  }));
+  $('formAjuste').addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = { nota: $('ajusteNota').value };
+    document.querySelectorAll('.ajuste').forEach(i => d[i.dataset.col] = i.value.trim() === '' ? '0' : i.value);
+    const r = await invPost('/inventario/fundicion/pieza/' + ajustando.dataset.id + '/ajustar', d);
+    if (r.ok) location.reload(); else $('ajusteError').textContent = r.error;
+  });
+  document.querySelectorAll('.btnDeshacer').forEach(b => b.addEventListener('click', async () => {
+    const p = b.closest('.inv-pieza');
+    if (!confirm('¿Deshacer el último movimiento de ' + p.dataset.nombre + ' ' + p.dataset.medida + '?\n\n' + b.dataset.ultimo)) return;
+    const r = await invPost('/inventario/fundicion/pieza/' + p.dataset.id + '/deshacer', {});
+    if (r.ok) location.reload(); else alert(r.error);
+  }));
 
   const dlgP = $('dlgPieza');
   let editando = null;
