@@ -1,6 +1,15 @@
 {% extends "base.html" %}
 
 {% block content %}
+<style>
+  /* Línea de la cotización: en el celular la máquina va sola arriba y cantidad, valor e IVA debajo (sin salirse de la pantalla) */
+  .rej-linea { grid-template-columns: minmax(220px, 2fr) 80px 150px 110px auto; }
+  @media (max-width: 760px) {
+    .rej-linea { grid-template-columns: 70px 1fr 1fr auto; }
+    .rej-linea .lProd { grid-column: 1 / -1; }
+    .rej-linea select, .rej-linea input { min-width: 0; }
+  }
+</style>
 {% set abierta = q.estado == 'abierta' %}
 {% set pedido = q.tipo == 'pedido' %}
 <div class="inv">
@@ -32,8 +41,8 @@
   {# ===== Venta / perdida: solo lectura con el estado de producción ===== #}
   <div class="tabla">
     {% for l in q.lineas %}
-    <div class="fila" style="grid-template-columns: 1fr auto auto">
-      <span><b>{{ l.cantidad }} × {{ l.descripcion }}</b>
+    <div class="fila" style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px">
+      <span style="flex:1 1 240px; min-width:0"><b>{{ l.cantidad }} × {{ l.descripcion }}</b>
         <small>{{ pesos2(l.valor_unitario) }} c/u · IVA {{ IVAS[l.iva][0] }}{% if l.maquina %} · Producción: {{ l.maquina }}{% endif %}</small></span>
       <span>{% if q.estado == 'venta' %}
         {% if l.produccion == 'programar' %}<span class="chip ambar">Esperando que producción la programe</span>
@@ -56,7 +65,7 @@
       <label class="campo">¿Qué se espera?<select id="dEspera"><option value="">— Nada, listo para despachar —</option>
         {% for e in esperas %}<option {{ 'selected' if q.despacho_espera == e else '' }}>{{ e }}</option>{% endfor %}</select></label>
       <label class="campo">Fecha de despacho acordada<input id="dFecha" type="date" value="{{ q.despacho_fecha or '' }}"></label>
-      <label class="campo" style="grid-column: span 2">Nota (opcional)<input id="dNota" placeholder="Ej.: el cliente confirma el viernes; falta el cargador"></label>
+      <label class="campo" style="grid-column: 1 / -1">Nota (opcional)<input id="dNota" placeholder="Ej.: el cliente confirma el viernes; falta el cargador"></label>
     </div>
     <div class="barra-acc" style="justify-content:flex-end; margin:8px 0 0"><span class="error" id="dError"></span>
       <button class="inv-btn suave" id="btnDespacho">Guardar despacho</button></div>
@@ -132,7 +141,7 @@
 
 <template id="tplLinea">
   <div class="fila linea" style="grid-template-columns: 1fr">
-    <div class="rejilla" style="grid-template-columns: minmax(220px, 2fr) 80px 150px 110px auto">
+    <div class="rejilla rej-linea">
       <label class="campo lProd">Máquina de la lista<select class="producto"></select></label>
       <label class="campo">Cant.<input class="cantidad" inputmode="numeric" value="1"></label>
       <label class="campo">Valor unitario sin IVA<input class="valor" inputmode="decimal"></label>
