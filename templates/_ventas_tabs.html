@@ -40,6 +40,7 @@
   .rejilla { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 </style>
 <script>
+  if (window.InventarioApp) document.body.classList.add('en-app');
   async function invPost(url, datos) {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
     let j = {};

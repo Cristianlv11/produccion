@@ -58,6 +58,8 @@ RUTAS_PUBLICAS_EXACTAS = {
     "/registro_android",
     "/android/login",
     "/android/abrir_web",
+    "/android/modulos",
+    "/privacidad",
     "/android/me",
     "/android/cambiar_password",
     "/operarios",

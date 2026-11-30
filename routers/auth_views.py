@@ -113,3 +113,9 @@ def cambiar_password_web_post(
 def logout(request: Request):
     request.session.clear()
     return RedirectResponse("/admin", status_code=303)
+
+
+@router.get("/privacidad", response_class=HTMLResponse)
+def politica_privacidad(request: Request):
+    """Política de privacidad de Total Agro App (la pide la Play Store). Es pública."""
+    return templates.TemplateResponse(request=request, name="privacidad.html", context={"request": request})

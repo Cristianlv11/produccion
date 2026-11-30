@@ -159,9 +159,9 @@ def login_android(request: Request, data: dict):
 
     user_id, username, _, role, operario_id, operario_nombre, debe_cambiar = row
 
-    # Supervisión (admin o supervisor) entra sin operario y usa la pantalla de cortes;
-    # inventario (Carlos) entra sin operario y la app le abre el inventario web
-    es_supervision = role in ("admin", "supervisor", "inventario")
+    # Supervisión (admin o supervisor) entra sin operario y usa la pantalla de cortes; inventario, compras y
+    # ventas entran sin operario y la app les abre su parte de la web (ver /android/modulos)
+    es_supervision = role in ("admin", "supervisor", "inventario", "compras", "ventas")
     if not es_supervision and (role != "operario" or not operario_id):
         raise HTTPException(status_code=403, detail="Este usuario no tiene operario asignado")
 
@@ -182,6 +182,42 @@ def login_android(request: Request, data: dict):
         },
         "debe_cambiar_password": bool(debe_cambiar) and not es_supervision,
     }
+
+
+# Lo que ve cada usuario en el inicio de la app, según su rol. «nativo» son pantallas propias de la app;
+# «web» se abre dentro de la app con la sesión del usuario. Agregar un módulo aquí lo muestra sin sacar otra versión.
+_PRODUCCION = {"clave": "produccion", "titulo": "Producción en planta", "descripcion": "Registrar lo que se hizo por cortes y órdenes",
+               "icono": "🏭", "tipo": "nativo", "destino": "supervision"}
+_INVENTARIO = {"clave": "inventario", "titulo": "Inventario", "descripcion": "Materiales, pedidos de producción, fundición y etiquetas",
+               "icono": "📦", "tipo": "web", "destino": "/inventario"}
+_COMPRAS = {"clave": "compras", "titulo": "Compras", "descripcion": "Solicitudes, órdenes de compra, proveedores y llegadas",
+            "icono": "🛒", "tipo": "web", "destino": "/compras"}
+_VENTAS = {"clave": "ventas", "titulo": "Ventas", "descripcion": "Cotizaciones, ventas, clientes y proyección",
+           "icono": "🧾", "tipo": "web", "destino": "/ventas"}
+_ORDENES = {"clave": "ordenes", "titulo": "Órdenes de producción", "descripcion": "Crear y cerrar órdenes, ventas por programar",
+            "icono": "📋", "tipo": "web", "destino": "/panel"}
+MODULOS_APP = {
+    "operario": [{"clave": "registro", "titulo": "Mi registro", "descripcion": "Registrar mis actividades", "icono": "⏱️",
+                  "tipo": "nativo", "destino": "registro"}],
+    "supervisor": [_PRODUCCION],
+    "admin": [_PRODUCCION, _ORDENES, _INVENTARIO, _COMPRAS, _VENTAS],
+    "inventario": [_INVENTARIO, _COMPRAS],
+    "compras": [_COMPRAS],
+    "ventas": [_VENTAS],
+}
+
+
+@router.get("/android/modulos")
+def modulos_app(payload: dict = Depends(leer_token_android)):
+    """Módulos del inicio de la app para el usuario del token."""
+    conn = db()
+    c = conn.cursor()
+    c.execute("SELECT role FROM users WHERE id = %s AND COALESCE(activo, TRUE) = TRUE", (payload.get("user_id"),))
+    fila = c.fetchone()
+    conn.close()
+    if not fila:
+        raise HTTPException(status_code=401, detail="Usuario no encontrado")
+    return {"rol": fila[0], "modulos": MODULOS_APP.get(fila[0], [])}
 
 
 @router.post("/android/cambiar_password")
@@ -488,7 +524,8 @@ def actividades_android(orden:int, proceso:int):
 @router.get("/android/abrir_web")
 def abrir_web_desde_app(request: Request, destino: str = "/inventario", payload: dict = Depends(leer_token_android)):
     """La app manda su token en la cabecera Authorization; aquí se abre la sesión web y se redirige.
-    Así el inventario web funciona dentro de la app sin volver a escribir la clave (el token no va en la URL)."""
+    Así cada módulo web funciona dentro de la app sin volver a escribir la clave (el token no va en la URL).
+    Solo se abre lo que le corresponde al rol del usuario."""
     from fastapi.responses import RedirectResponse
     import secrets
     conn = db()
@@ -496,10 +533,11 @@ def abrir_web_desde_app(request: Request, destino: str = "/inventario", payload:
     c.execute("SELECT username, role FROM users WHERE id = %s AND COALESCE(activo, TRUE) = TRUE", (payload.get("user_id"),))
     fila = c.fetchone()
     conn.close()
-    if not fila or fila[1] not in ("inventario", "admin"):
-        raise HTTPException(status_code=403, detail="Este usuario no tiene acceso al inventario")
-    if not (destino == "/inventario" or destino.startswith("/inventario/")):
-        destino = "/inventario"
+    permitidos = [m["destino"] for m in MODULOS_APP.get(fila[1] if fila else "", []) if m["tipo"] == "web"]
+    if not fila or not permitidos:
+        raise HTTPException(status_code=403, detail="Este usuario no tiene módulos web en la app")
+    if not any(destino == d or destino.startswith(d.rstrip("/") + "/") for d in permitidos):
+        destino = permitidos[0]
     request.session.clear()
     request.session["csrf_token"] = secrets.token_hex(32)
     request.session["username"] = fila[0]

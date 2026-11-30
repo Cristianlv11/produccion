@@ -37,6 +37,7 @@
   .barra-acc { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 14px 0; }
 </style>
 <script>
+  if (window.InventarioApp) document.body.classList.add('en-app');
   async function invPost(url, datos) {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
     let j = {};
