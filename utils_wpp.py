@@ -55,8 +55,8 @@ def enviar_correo_background(destino: str, asunto: str, texto: str):
     from email.message import EmailMessage
     # Google muestra la clave de aplicación en grupos con espacios: se quitan por si se pegó así
     usuario, clave = os.getenv("SMTP_USER", "").strip(), "".join(os.getenv("SMTP_PASSWORD", "").split())
-    if not (usuario and clave):
-        print(f"CORREO SIN CONFIGURAR (faltan SMTP_USER/SMTP_PASSWORD): a {destino} -> {asunto}".encode("ascii", "replace").decode())
+    if not (usuario and clave) and not os.getenv("CORREO_SCRIPT_URL", "").strip():
+        print(f"CORREO SIN CONFIGURAR (faltan CORREO_SCRIPT_URL o SMTP_USER/SMTP_PASSWORD): a {destino} -> {asunto}".encode("ascii", "replace").decode())
         return
     msg = EmailMessage()
     msg["Subject"] = asunto
@@ -69,6 +69,23 @@ def enviar_correo_background(destino: str, asunto: str, texto: str):
     msg.add_alternative(f'<div style="font-family:Arial,sans-serif;font-size:15px;color:#1c2b1a;line-height:1.5">'
                         f'{cuerpo.replace(chr(10), "<br>")}<p style="color:#888;font-size:12px;margin-top:24px">'
                         f'Aviso automático del Sistema de Producción · Total Agro</p></div>', subtype="html")
+    # Railway (plan Hobby) bloquea SMTP: si hay un Apps Script de la cuenta de avisos, se envía por HTTPS a través de él
+    script = os.getenv("CORREO_SCRIPT_URL", "").strip()
+    if script:
+        import json
+        import urllib.request
+        try:
+            datos = json.dumps({"clave": os.getenv("CORREO_SCRIPT_CLAVE", "").strip(), "destino": destino, "asunto": asunto,
+                                "texto": texto, "html": msg.get_body(("html",)).get_content(),
+                                "nombre": "Sistema de Producción Total Agro"}).encode("utf-8")
+            pet = urllib.request.Request(script, data=datos, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(pet, timeout=30) as r:
+                respuesta = r.read().decode("utf-8", "replace")
+            if '"ok":true' not in respuesta.replace(" ", ""):
+                print(f"Error enviando correo a {destino} (Apps Script): {respuesta[:200]}")
+        except Exception as e:  # noqa: BLE001
+            print(f"Error enviando correo a {destino} (Apps Script): {e}")
+        return
     try:
         with smtplib.SMTP(os.getenv("SMTP_HOST", "smtp.gmail.com"), int(os.getenv("SMTP_PORT", "587")), timeout=20) as s:
             s.starttls()
