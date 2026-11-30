@@ -70,7 +70,7 @@
     if (!confirm(`En el archivo hay ${d.filas} proveedores.
 
 • Nuevos: ${d.nuevos}
-• Ya existían (se completan sus datos): ${d.actualizados}
+• Ya existían (se completan sus datos): ${d.actualizados}${d.omitidos ? '\n• No se cargan (clientes o inactivos): ' + d.omitidos : ''}
 
 Columnas reconocidas: ${d.columnas.join(', ')}
 

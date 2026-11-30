@@ -917,19 +917,28 @@ def solicitudes_excel(request: Request, desde: str = "", hasta: str = ""):
 # ===================== Proveedores desde Excel =====================
 
 COLUMNAS_PROVEEDOR = {
-    "nombre": ("nombre", "razon social", "proveedor", "empresa"),
+    # El orden importa: «Nombres contacto» es contacto, no el nombre del proveedor
+    "contacto": ("nombres contacto", "nombre contacto", "contacto", "asesor", "vendedor", "persona"),
+    "nombre": ("nombre", "razon social", "empresa"),
     "nit": ("nit", "documento", "cedula", "identificacion", "rut"),
     "telefono": ("telefono", "celular", "movil", "whatsapp", "tel"),
     "correo": ("correo", "email", "e-mail", "mail"),
-    "contacto": ("contacto", "asesor", "vendedor", "persona"),
-    "nota": ("nota", "observacion", "categoria", "productos", "que vende", "direccion", "ciudad"),
+    "nota": ("nota", "observacion", "categoria", "productos", "que vende"),
+    "direccion": ("direccion",),
+    "ciudad": ("ciudad", "municipio"),
+    # Exportación de terceros de Siigo: «Proveedor» Si/No y «Estado» Activo/Inactivo
+    "es_proveedor": ("proveedor",),
+    "estado": ("estado",),
+    "tipo_id": ("tipo de identificacion",),
 }
 
 
 def _columna(texto):
-    t = limpiar(str(texto or "")).lower()
+    t = limpiar(str(texto or "")).lower().strip(" .:")
+    if t.startswith("tipo de identificacion"):
+        return "tipo_id"
     for campo, claves in COLUMNAS_PROVEEDOR.items():
-        if any(t == k or t.startswith(k + " ") or t.startswith(k) for k in claves):
+        if any(t == k or t.startswith(k) for k in claves):
             return campo
     return None
 
@@ -960,7 +969,7 @@ def leer_proveedores(datos: bytes, nombre: str):
             break
     else:
         raise HTTPException(status_code=400, detail="No encontré la columna del nombre del proveedor (por ejemplo «Nombre» o «Razón social»)")
-    salida = []
+    salida, omitidos = [], 0
     for f in filas[i + 1:]:
         d = {}
         for campo, j in mapa.items():
@@ -968,9 +977,23 @@ def leer_proveedores(datos: bytes, nombre: str):
             if isinstance(v, float) and v.is_integer():
                 v = int(v)
             d[campo] = re.sub(r"\s+", " ", str(v)).strip()[:150] if v not in (None, "") else ""
-        if d.get("nombre"):
-            salida.append(d)
-    return salida
+        if not d.get("nombre") or d["nombre"].lower().startswith("procesado en"):
+            continue
+        # De Siigo solo los marcados como proveedor y activos (el listado de terceros trae también clientes)
+        if "es_proveedor" in mapa and limpiar(d.get("es_proveedor", "")).lower() not in ("si", "s", "x", "1", "true"):
+            omitidos += 1
+            continue
+        if "estado" in mapa and limpiar(d.get("estado", "")).lower().startswith("inactiv"):
+            omitidos += 1
+            continue
+        # Siigo escribe los teléfonos como «000-3146304642-»
+        d["telefono"] = re.sub(r"^0+-", "", d.get("telefono", "")).strip("- ") if d.get("telefono") else ""
+        if limpiar(d.get("contacto", "")) == limpiar(d["nombre"]):
+            d["contacto"] = ""
+        lugar = ", ".join(x for x in (d.get("direccion"), d.get("ciudad")) if x)
+        d["nota"] = " · ".join(x for x in (d.get("nota"), lugar) if x)[:200]
+        salida.append(d)
+    return salida, omitidos
 
 
 @router.post("/compras/proveedores/importar")
@@ -981,7 +1004,7 @@ async def importar_proveedores(request: Request, archivo: UploadFile = File(...)
     if len(datos) > MAX_ARCHIVO:
         raise HTTPException(status_code=400, detail="El archivo pesa más de 12 MB")
     try:
-        filas = leer_proveedores(datos, archivo.filename or "")
+        filas, omitidos = leer_proveedores(datos, archivo.filename or "")
     except HTTPException:
         raise
     except Exception:  # noqa: BLE001
@@ -1020,8 +1043,8 @@ async def importar_proveedores(request: Request, archivo: UploadFile = File(...)
     else:
         conn.commit()
     conn.close()
-    return {"ok": True, "nuevos": nuevos, "actualizados": actualizados, "filas": len(filas),
-            "columnas": sorted({k for d in filas for k, v in d.items() if v})}
+    return {"ok": True, "nuevos": nuevos, "actualizados": actualizados, "filas": len(filas), "omitidos": omitidos,
+            "columnas": sorted({k for d in filas for k, v in d.items() if v and k in ("nombre", "nit", "telefono", "correo", "contacto", "nota")})}
 
 
 @router.get("/compras/proveedores/plantilla")
