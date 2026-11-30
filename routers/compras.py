@@ -912,3 +912,134 @@ def solicitudes_excel(request: Request, desde: str = "", hasta: str = ""):
     nombre = f"Solicitud de materiales {d1.strftime('%d-%m-%Y')} a {d2.strftime('%d-%m-%Y')}.xlsx"
     return Response(salida.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
+# ===================== Proveedores desde Excel =====================
+
+COLUMNAS_PROVEEDOR = {
+    "nombre": ("nombre", "razon social", "proveedor", "empresa"),
+    "nit": ("nit", "documento", "cedula", "identificacion", "rut"),
+    "telefono": ("telefono", "celular", "movil", "whatsapp", "tel"),
+    "correo": ("correo", "email", "e-mail", "mail"),
+    "contacto": ("contacto", "asesor", "vendedor", "persona"),
+    "nota": ("nota", "observacion", "categoria", "productos", "que vende", "direccion", "ciudad"),
+}
+
+
+def _columna(texto):
+    t = limpiar(str(texto or "")).lower()
+    for campo, claves in COLUMNAS_PROVEEDOR.items():
+        if any(t == k or t.startswith(k + " ") or t.startswith(k) for k in claves):
+            return campo
+    return None
+
+
+def leer_proveedores(datos: bytes, nombre: str):
+    """Filas [{nombre, nit, telefono, correo, contacto, nota}] de un Excel o CSV; la fila de títulos se busca sola."""
+    filas = []
+    if nombre.lower().endswith(".csv"):
+        import csv
+        texto = datos.decode("utf-8-sig", errors="replace")
+        dialecto = csv.Sniffer().sniff(texto[:2000], delimiters=",;\t") if texto.strip() else csv.excel
+        filas = list(csv.reader(io.StringIO(texto), dialecto))
+    else:
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(datos), read_only=True, data_only=True)
+        for ws in wb.worksheets:
+            filas = [list(r) for r in ws.iter_rows(values_only=True)]
+            if any(any(c not in (None, "") for c in f) for f in filas):
+                break
+    # Títulos: la primera fila (de las 15 primeras) donde se reconoce la columna del nombre
+    for i, f in enumerate(filas[:15]):
+        mapa = {}
+        for j, celda in enumerate(f):
+            campo = _columna(celda)
+            if campo and campo not in mapa:
+                mapa[campo] = j
+        if "nombre" in mapa:
+            break
+    else:
+        raise HTTPException(status_code=400, detail="No encontré la columna del nombre del proveedor (por ejemplo «Nombre» o «Razón social»)")
+    salida = []
+    for f in filas[i + 1:]:
+        d = {}
+        for campo, j in mapa.items():
+            v = f[j] if j < len(f) else None
+            if isinstance(v, float) and v.is_integer():
+                v = int(v)
+            d[campo] = re.sub(r"\s+", " ", str(v)).strip()[:150] if v not in (None, "") else ""
+        if d.get("nombre"):
+            salida.append(d)
+    return salida
+
+
+@router.post("/compras/proveedores/importar")
+async def importar_proveedores(request: Request, archivo: UploadFile = File(...), probar: str = Form("")):
+    """Carga varios proveedores de una vez. Si ya existe (mismo NIT o mismo nombre), completa sus datos sin borrar nada."""
+    _permitido(request, aprobar=True)
+    datos = await archivo.read()
+    if len(datos) > MAX_ARCHIVO:
+        raise HTTPException(status_code=400, detail="El archivo pesa más de 12 MB")
+    try:
+        filas = leer_proveedores(datos, archivo.filename or "")
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="No se pudo leer el archivo: súbalo en Excel (.xlsx) o CSV")
+    if not filas:
+        raise HTTPException(status_code=400, detail="El archivo no tiene proveedores")
+    conn, c = _conn()
+    c.execute("SELECT id, nombre, nit FROM compras_proveedores")
+    por_nit, por_nombre = {}, {}
+    for pid, nom, nit in c.fetchall():
+        if _nit(nit):
+            por_nit[_nit(nit)] = pid
+        por_nombre[limpiar(nom)] = pid
+    nuevos, actualizados, vistos = 0, 0, set()
+    for d in filas:
+        clave = _nit(d.get("nit")) or limpiar(d["nombre"])
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        pid = por_nit.get(_nit(d.get("nit"))) if _nit(d.get("nit")) else None
+        pid = pid or por_nombre.get(limpiar(d["nombre"]))
+        if pid:
+            c.execute("""UPDATE compras_proveedores SET nit = COALESCE(NULLIF(nit, ''), %s), telefono = COALESCE(NULLIF(telefono, ''), %s),
+                         correo = COALESCE(NULLIF(correo, ''), %s), contacto = COALESCE(NULLIF(contacto, ''), %s),
+                         nota = COALESCE(NULLIF(nota, ''), %s), activo = TRUE WHERE id = %s""",
+                      (d.get("nit") or None, d.get("telefono") or None, d.get("correo") or None,
+                       d.get("contacto") or None, d.get("nota") or None, pid))
+            actualizados += 1
+        else:
+            c.execute("""INSERT INTO compras_proveedores (nombre, nit, telefono, correo, contacto, nota) VALUES (%s,%s,%s,%s,%s,%s)""",
+                      (d["nombre"], d.get("nit") or None, d.get("telefono") or None, d.get("correo") or None,
+                       d.get("contacto") or None, d.get("nota") or None))
+            nuevos += 1
+    if probar:
+        conn.rollback()
+    else:
+        conn.commit()
+    conn.close()
+    return {"ok": True, "nuevos": nuevos, "actualizados": actualizados, "filas": len(filas),
+            "columnas": sorted({k for d in filas for k, v in d.items() if v})}
+
+
+@router.get("/compras/proveedores/plantilla")
+def plantilla_proveedores(request: Request):
+    _permitido(request)
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Proveedores"
+    titulos = ["Nombre o razón social", "NIT", "Teléfono", "Correo", "Contacto", "Nota (qué vende, ciudad…)"]
+    ws.append(titulos)
+    ws.append(["Tornillos del Eje SAS", "900555111-3", "3001234567", "ventas@ejemplo.com", "Andrés", "Tornillería, Manizales"])
+    for i, ancho in enumerate((34, 16, 16, 28, 20, 34), 1):
+        ws.cell(1, i).font = Font(bold=True, color="FFFFFF")
+        ws.cell(1, i).fill = PatternFill("solid", fgColor="2D6A2E")
+        ws.column_dimensions[chr(64 + i)].width = ancho
+    salida = io.BytesIO()
+    wb.save(salida)
+    return Response(salida.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="Plantilla proveedores.xlsx"'})

@@ -7,12 +7,17 @@
       <h1>🏢 Proveedores</h1>
       <p class="inv-sub">El NIT sirve para comprobar que la factura electrónica sea del proveedor de la orden.</p>
     </div>
-    {% if puede_aprobar %}<div class="inv-acciones"><button class="inv-btn primario" id="btnNuevo">＋ Proveedor</button></div>{% endif %}
+    {% if puede_aprobar %}<div class="inv-acciones">
+      <button class="inv-btn primario" id="btnNuevo">＋ Proveedor</button>
+      <label class="inv-btn suave" style="cursor:pointer">⬆ Subir varios desde Excel<input type="file" id="archivoProv" accept=".xlsx,.csv" hidden></label>
+      <a class="inv-btn suave" href="/compras/proveedores/plantilla">⬇ Plantilla</a>
+    </div>{% endif %}
   </div>
 
   {% include "_compras_tabs.html" %}
 
-  {% if not proveedores %}<div class="vacio">Todavía no hay proveedores. Agregue el primero.</div>{% endif %}
+  {% if puede_aprobar %}<p class="inv-sub">Para cargar muchos de una vez, suba un Excel con una fila por proveedor y columnas como <b>Nombre</b>, <b>NIT</b>, <b>Teléfono</b>, <b>Correo</b> y <b>Contacto</b> (pueden tener otro orden; si quiere, descargue la plantilla). Los que ya existan solo se completan.</p>{% endif %}
+  {% if not proveedores %}<div class="vacio">Todavía no hay proveedores. Agregue el primero o súbalos desde Excel.</div>{% endif %}
   <div class="inv-lista">
     {% for p in proveedores %}
     <div class="inv-mat">
@@ -55,6 +60,24 @@
     $('pError').textContent = ''; $('dlg').showModal(); $('pNombre').focus();
   }
   const n = $('btnNuevo'); if (n) n.onclick = () => abrir(null);
+  const arch = $('archivoProv');
+  if (arch) arch.onchange = async () => {
+    if (!arch.files.length) return;
+    const enviar = async probar => { const fd = new FormData(); fd.append('archivo', arch.files[0]); if (probar) fd.append('probar', '1'); return invForm('/compras/proveedores/importar', fd); };
+    const p = await enviar(true);
+    if (!p.ok) { alert(p.error); arch.value = ''; return; }
+    const d = p.datos;
+    if (!confirm(`En el archivo hay ${d.filas} proveedores.
+
+• Nuevos: ${d.nuevos}
+• Ya existían (se completan sus datos): ${d.actualizados}
+
+Columnas reconocidas: ${d.columnas.join(', ')}
+
+¿Cargarlos?`)) { arch.value = ''; return; }
+    const r = await enviar(false);
+    if (r.ok) location.reload(); else { alert(r.error); arch.value = ''; }
+  };
   document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(JSON.parse(b.dataset.p)));
   $('formProv').addEventListener('submit', async e => {
     e.preventDefault();
