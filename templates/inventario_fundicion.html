@@ -16,7 +16,8 @@
 
   <div class="inv-piezas">
   {% for p in piezas %}
-    <article class="inv-pieza" data-id="{{ p.id }}" data-nombre="{{ p.nombre }}" data-medida="{{ p.medida }}" data-nota="{{ p.nota }}"
+    <article class="inv-pieza {{ '' if p.pasa_fundicion else 'sin-fundicion' }}" data-id="{{ p.id }}" data-nombre="{{ p.nombre }}" data-medida="{{ p.medida }}" data-nota="{{ p.nota }}"
+      data-fundicion="{{ '1' if p.pasa_fundicion else '0' }}"
       {% for k, _ in estados %}data-{{ k }}="{{ p[k] }}" {% endfor %}>
       <div class="inv-mat-top"><span>{{ p.codigo }}</span><button class="inv-btn suave btnEditar" type="button" style="min-height:36px; padding:0 10px">✏️</button></div>
       <div>
@@ -24,7 +25,7 @@
         {% if p.nota %}<div class="inv-mat-nota">{{ p.nota }}</div>{% endif %}
       </div>
       <div class="inv-estados">
-        {% for k, _ in estados %}
+        {% for k, _ in estados if p.pasa_fundicion or k not in ('sin_procesar', 'devolver') %}
         <div class="inv-estado {{ 'cero' if not p[k] else '' }}"><b class="{{ 'negativo' if p[k] < 0 else '' }}">{{ fmt(p[k]) if p[k] else '0' }}</b><small>{{ cortos[k] }}</small></div>
         {% endfor %}
       </div>
@@ -64,7 +65,7 @@
     <p class="sub" id="moverPieza"></p>
     <div class="inv-flujo">
       {% for k, texto, de, a in movimientos %}
-      <button type="button" class="inv-btn suave opcion" data-tipo="{{ k }}" data-de="{{ de }}">{{ texto }}<small>de «{{ de }}» a «{{ a }}»</small></button>
+      <button type="button" class="inv-btn suave opcion" data-tipo="{{ k }}" data-de="{{ de }}" data-a="{{ a }}">{{ texto }}<small>de «{{ de }}» a «{{ a }}»</small></button>
       {% endfor %}
     </div>
     <label>¿Cuántas?<input id="moverCant" class="grande" inputmode="decimal" required></label>
@@ -107,6 +108,8 @@
       <label>Medida<input id="piezaMedida" placeholder='Ej.: 2 1/2"'></label>
     </div>
     <label>Nota<input id="piezaNota"></label>
+    <label style="display:flex; gap:10px; align-items:center"><input type="checkbox" id="piezaFundicion" style="width:22px; height:22px">
+      Viene de fundición <small style="color:var(--inv-gris)">(desmárquelo si va directo a mecanizado, como los cilindros)</small></label>
     <div class="error" id="piezaError"></div>
     <div class="botones">
       <button type="button" class="inv-btn suave" id="piezaCancelar">Cancelar</button>
@@ -130,6 +133,11 @@
     pieza = b.closest('.inv-pieza'); tipo = '';
     document.querySelectorAll('.opcion').forEach(x => x.classList.remove('elegido'));
     $('moverPieza').textContent = pieza.dataset.nombre + ' ' + pieza.dataset.medida;
+    const conFundicion = pieza.dataset.fundicion === '1';
+    document.querySelectorAll('.opcion').forEach(x => {
+      x.hidden = !conFundicion && ['llega_fundicion', 'a_devolver', 'devuelta'].includes(x.dataset.tipo);
+      if (x.dataset.tipo === 'sale_mecanizado') x.querySelector('small').textContent = conFundicion ? 'de «' + x.dataset.de + '» a «' + x.dataset.a + '»' : 'de «afuera» a «' + x.dataset.a + '»';
+    });
     ['moverCant', 'moverTaller', 'moverNota'].forEach(id => $(id).value = '');
     $('moverError').textContent = ''; $('moverGuardar').textContent = 'Guardar';
     dlg.showModal();
@@ -151,6 +159,7 @@
     ajustando = b.closest('.inv-pieza');
     $('ajustePieza').textContent = ajustando.dataset.nombre + ' ' + ajustando.dataset.medida;
     document.querySelectorAll('.ajuste').forEach(i => {
+      i.closest('label').hidden = ajustando.dataset.fundicion !== '1' && ['sin_procesar', 'devolver'].includes(i.dataset.col);
       const v = parseFloat(String(ajustando.dataset[i.dataset.col] || '0').replace(',', '.')) || 0;
       i.value = v < 0 ? '' : String(v).replace('.', ',');
       i.placeholder = v < 0 ? 'Estaba en ' + v + ': escriba lo real' : '';
@@ -180,6 +189,7 @@
     $('piezaNombre').value = p ? p.dataset.nombre : '';
     $('piezaMedida').value = p ? p.dataset.medida : '';
     $('piezaNota').value = p ? p.dataset.nota : '';
+    $('piezaFundicion').checked = p ? p.dataset.fundicion === '1' : true;
     $('piezaError').textContent = '';
     dlgP.showModal();
   }
@@ -190,7 +200,7 @@
     e.preventDefault();
     const r = await invPost('/inventario/fundicion/pieza', {
       id: editando ? editando.dataset.id : null, nombre: $('piezaNombre').value,
-      medida: $('piezaMedida').value, nota: $('piezaNota').value,
+      medida: $('piezaMedida').value, nota: $('piezaNota').value, pasa_fundicion: $('piezaFundicion').checked,
     });
     if (r.ok) location.reload(); else $('piezaError').textContent = r.error;
   });

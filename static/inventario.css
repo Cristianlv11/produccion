@@ -157,3 +157,4 @@ body.en-app .container { padding-top: 12px; }
   .inv-dato b { font-size: 1.2rem; }
 }
 .inv-pieza-mas { display: flex; gap: 8px; } .inv-pieza-mas .inv-btn { flex: 1; min-height: 42px; }
+.inv-pieza.sin-fundicion .inv-estados { grid-template-columns: repeat(3, 1fr); } .inv [hidden], .inv-dialog [hidden] { display: none !important; }

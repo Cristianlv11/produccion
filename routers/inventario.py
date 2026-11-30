@@ -93,6 +93,18 @@ MOVS_PIEZA = {
     "devuelta": ("Devuelta a fundición", "devolver", None),
     "entrega": ("Entrega a producción", "en_planta", None),
 }
+# Movimientos que solo tienen sentido si la pieza viene de fundición
+SOLO_FUNDICION = {"llega_fundicion", "a_devolver", "devuelta"}
+
+
+def ruta_pieza(tipo: str, pasa_fundicion: bool):
+    """(de, a) del movimiento. Si la pieza no pasa por fundición, «Sale a mecanizado» la manda directo desde afuera."""
+    _, de, a = MOVS_PIEZA[tipo]
+    if not pasa_fundicion and tipo == "sale_mecanizado":
+        de = None
+    return de, a
+
+
 # Textos de los movimientos que vienen de las hojas del Excel (solo historial)
 TEXTOS_IMPORTADOS = {
     "imp_llega_fundicion": "Llegó de fundición",
@@ -176,6 +188,8 @@ def asegurar_schema_inventario(cursor):
             nota TEXT,
             activo BOOLEAN DEFAULT TRUE
         )""")
+    # Piezas que no vienen de fundición (p. ej. cilindros: se mandan directo a mecanizado): sin esas casillas
+    cursor.execute("ALTER TABLE inv_piezas ADD COLUMN IF NOT EXISTS pasa_fundicion BOOLEAN DEFAULT TRUE")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS inv_movs_piezas(
             id SERIAL PRIMARY KEY,
@@ -474,12 +488,13 @@ def ver_fundicion(request: Request):
     c = conn.cursor()
     asegurar_schema_inventario(c)
     conn.commit()
-    c.execute("""SELECT id, codigo, nombre, medida, sin_procesar, en_mecanizado, arreglar, devolver, en_planta, nota
+    c.execute("""SELECT id, codigo, nombre, medida, sin_procesar, en_mecanizado, arreglar, devolver, en_planta, nota,
+                        COALESCE(pasa_fundicion, TRUE)
                  FROM inv_piezas WHERE COALESCE(activo, TRUE) = TRUE ORDER BY codigo""")
     piezas = [{
         "id": r[0], "codigo": r[1] or "", "nombre": r[2], "medida": r[3] or "",
         "sin_procesar": r[4], "en_mecanizado": r[5], "arreglar": r[6], "devolver": r[7], "en_planta": r[8],
-        "nota": r[9] or "",
+        "nota": r[9] or "", "pasa_fundicion": r[10],
     } for r in c.fetchall()]
     c.execute("""SELECT DISTINCT ON (pieza_id) pieza_id, tipo, cantidad FROM inv_movs_piezas
                  WHERE NOT COALESCE(importado, FALSE) AND creado > NOW() - INTERVAL '7 days' ORDER BY pieza_id, id DESC""")
@@ -510,17 +525,22 @@ async def mover_pieza(request: Request):
     tipo = datos.get("tipo")
     if tipo not in MOVS_PIEZA:
         raise HTTPException(status_code=400, detail="Movimiento no válido")
-    _, de, a = MOVS_PIEZA[tipo]
-    assert de in COLUMNAS_ESTADO | {None} and a in COLUMNAS_ESTADO | {None}
     cantidad = _num(datos.get("cantidad"))
     pieza_id = int(datos.get("pieza_id") or 0)
     conn = db()
     c = conn.cursor()
-    c.execute(f"SELECT nombre, {de or 'sin_procesar'} FROM inv_piezas WHERE id = %s FOR UPDATE", (pieza_id,))
-    fila = c.fetchone()
-    if not fila:
+    c.execute("SELECT COALESCE(pasa_fundicion, TRUE) FROM inv_piezas WHERE id = %s", (pieza_id,))
+    f = c.fetchone()
+    if not f:
         conn.close()
         raise HTTPException(status_code=404, detail="Pieza no encontrada")
+    if not f[0] and tipo in SOLO_FUNDICION:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Esta pieza no pasa por fundición")
+    de, a = ruta_pieza(tipo, f[0])
+    assert de in COLUMNAS_ESTADO | {None} and a in COLUMNAS_ESTADO | {None}
+    c.execute(f"SELECT nombre, {de or 'sin_procesar'} FROM inv_piezas WHERE id = %s FOR UPDATE", (pieza_id,))
+    fila = c.fetchone()
     if de and cantidad > fila[1]:
         conn.close()
         raise HTTPException(status_code=400, detail=f"En «{NOMBRE_ESTADO[de]}» solo hay {fmt(fila[1])}. Si en realidad hay otra "
@@ -592,7 +612,8 @@ def deshacer_movimiento_pieza(request: Request, pieza_id: int):
     if creado and creado < datetime.now() - timedelta(days=7):
         conn.close()
         raise HTTPException(status_code=400, detail="Ese movimiento tiene más de una semana: corríjalo con «Ajustar conteo»")
-    _, de, a = MOVS_PIEZA[m[1]]
+    c.execute("SELECT COALESCE(pasa_fundicion, TRUE) FROM inv_piezas WHERE id = %s", (pieza_id,))
+    de, a = ruta_pieza(m[1], c.fetchone()[0])
     if a:
         c.execute(f"UPDATE inv_piezas SET {a} = {a} - %s WHERE id = %s", (m[2], pieza_id))
     if de:
@@ -612,15 +633,17 @@ async def guardar_pieza(request: Request):
         raise HTTPException(status_code=400, detail="Escriba el nombre de la pieza")
     medida = (datos.get("medida") or "").strip()[:40] or None
     nota = (datos.get("nota") or "").strip()[:200] or None
+    pasa = datos.get("pasa_fundicion") is not False
     conn = db()
     c = conn.cursor()
     asegurar_schema_inventario(c)
     if datos.get("id"):
-        c.execute("UPDATE inv_piezas SET nombre=%s, medida=%s, nota=%s WHERE id=%s", (nombre, medida, nota, int(datos["id"])))
+        c.execute("UPDATE inv_piezas SET nombre=%s, medida=%s, nota=%s, pasa_fundicion=%s WHERE id=%s",
+                  (nombre, medida, nota, pasa, int(datos["id"])))
     else:
         c.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM inv_piezas")
-        c.execute("INSERT INTO inv_piezas (codigo, nombre, medida, nota) VALUES (%s,%s,%s,%s)",
-                  (f"MAT-{c.fetchone()[0]:03d}", nombre, medida, nota))
+        c.execute("INSERT INTO inv_piezas (codigo, nombre, medida, nota, pasa_fundicion) VALUES (%s,%s,%s,%s,%s)",
+                  (f"MAT-{c.fetchone()[0]:03d}", nombre, medida, nota, pasa))
     conn.commit()
     conn.close()
     return {"ok": True}
