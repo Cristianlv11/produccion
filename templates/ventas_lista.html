@@ -36,7 +36,7 @@
     <a class="inv-mat" href="/ventas/cotizacion/{{ x.id }}" style="text-decoration:none;color:inherit">
       <div class="inv-mat-top"><span class="cod">{{ 'Pedido' if x.tipo == 'pedido' else 'N.º' }} {{ x.numero }}</span><span>{{ x.fecha }}</span></div>
       <div class="inv-mat-nombre">{{ x.cliente }}{% if x.municipio %} <small style="color:var(--inv-gris)">· {{ x.municipio }}</small>{% endif %}</div>
-      <div class="inv-mat-nota">{{ x.resumen }}</div>
+      <div class="inv-mat-nota">{{ x.resumen }}{% if x.solicitado_por %} · 🙋 {{ x.solicitado_por }}{% endif %}</div>
       <div class="inv-mat-stock"><b style="font-size:1.4rem">{{ pesos(x.total) }}</b></div>
       <div>
         {% if x.grupo == 'ventas' %}

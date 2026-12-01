@@ -121,6 +121,8 @@ def asegurar_schema_ventas(cursor):
     cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS tipo TEXT DEFAULT 'cotizacion'")
     cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS despacho_espera TEXT")
     cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS despacho_fecha DATE")
+    # Quién de la empresa pidió la cotización o la factura (interno: no sale en el PDF del cliente)
+    cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS solicitado_por TEXT")
     # Historial del despacho: cada cambio de fecha o motivo queda anotado (control de por qué no se despachó a tiempo)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS ventas_despacho_log(
@@ -240,7 +242,7 @@ def _cotizacion(c, cot_id):
                         q.condiciones_flete, q.valor_transporte, q.nota, q.observaciones, q.responsable, q.cargo,
                         q.responsable_correo, q.responsable_tel, q.estado, q.fecha_venta, q.fecha_entrega, q.anticipo,
                         q.credito, q.venta_nota, q.motivo_perdida, q.despachada, q.creado_por,
-                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha
+                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por
                  FROM ventas_cotizaciones q WHERE q.id = %s""", (cot_id,))
     r = c.fetchone()
     if not r:
@@ -248,7 +250,7 @@ def _cotizacion(c, cot_id):
     campos = ["id", "numero", "cliente_id", "fecha", "destino", "forma_pago", "tiempo_entrega", "garantia", "vigencia",
               "condiciones_flete", "valor_transporte", "nota", "observaciones", "responsable", "cargo", "responsable_correo",
               "responsable_tel", "estado", "fecha_venta", "fecha_entrega", "anticipo", "credito", "venta_nota",
-              "motivo_perdida", "despachada", "creado_por", "tipo", "despacho_espera", "despacho_fecha"]
+              "motivo_perdida", "despachada", "creado_por", "tipo", "despacho_espera", "despacho_fecha", "solicitado_por"]
     q = dict(zip(campos, r))
     for k in campos:
         if q[k] is None and k not in ("cliente_id", "fecha_venta", "fecha_entrega", "anticipo", "despachada", "despacho_fecha"):
@@ -288,7 +290,7 @@ def ver_ventas(request: Request, ver: str = "abiertas"):
     _permitido(request)
     conn, c = _conn()
     c.execute("""SELECT q.id, q.numero, q.fecha, q.estado, cl.nombre, cl.municipio, q.fecha_entrega, q.despachada, q.valor_transporte,
-                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha
+                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por
                  FROM ventas_cotizaciones q LEFT JOIN ventas_clientes cl ON cl.id = q.cliente_id ORDER BY q.numero DESC LIMIT 500""")
     todas = []
     for r in c.fetchall():
@@ -304,6 +306,7 @@ def ver_ventas(request: Request, ver: str = "abiertas"):
                       "maquinas": sum(l["cantidad"] for l in lineas if l["maquina_id"]), "grupo": grupo,
                       "tipo": r[9], "espera": r[10] or "", "despacho_fecha": r[11].strftime("%d/%m/%Y") if r[11] else "",
                       "despacho_atrasado": bool(r[11] and r[11] < date.today() and not r[7] and r[3] == "venta"),
+                      "solicitado_por": r[12] or "",
                       "resumen": ", ".join(f"{l['cantidad']} {l['referencia'] or l['descripcion'][:25]}" for l in lineas[:4])})
     conn.close()
     cuenta = {g: sum(1 for x in todas if x["grupo"] == g) for g in ("abiertas", "ventas", "despachadas", "perdidas")}
@@ -332,16 +335,19 @@ def ver_cotizacion(request: Request, cot_id: str, tipo: str = "cotizacion"):
     if cot_id == "nueva":
         c.execute("SELECT COALESCE(MAX(numero), 194) + 1 FROM ventas_cotizaciones")
         q = {"id": None, "numero": c.fetchone()[0], "cliente_id": None, "cliente": None, "fecha": date.today(), "destino": "",
-             "valor_transporte": 0, "nota": "", "observaciones": "", "estado": "abierta", "lineas": [],
+             "valor_transporte": 0, "nota": "", "observaciones": "", "solicitado_por": "", "estado": "abierta", "lineas": [],
              "tipo": "pedido" if tipo == "pedido" else "cotizacion",
              "totales": totales([], 0), **CONDICIONES, **RESPONSABLE}
     else:
         q = _cotizacion(c, int(cot_id))
     productos = _productos(c)
     clientes = _clientes(c)
+    c.execute("""SELECT solicitado_por FROM ventas_cotizaciones WHERE solicitado_por IS NOT NULL
+                 GROUP BY solicitado_por ORDER BY COUNT(*) DESC LIMIT 20""")
+    solicitantes = [r[0] for r in c.fetchall()]
     a_json = lambda o: json.dumps(o, default=lambda v: float(v) if isinstance(v, Decimal) else str(v), ensure_ascii=False)  # noqa: E731
     contexto = {"q": q, "productos": productos, "clientes": clientes, "pestana": "cotizaciones",
-                "entrega_sugerida": _dias_habiles(date.today(), 5), "esperas": ESPERAS_DESPACHO,
+                "entrega_sugerida": _dias_habiles(date.today(), 5), "esperas": ESPERAS_DESPACHO, "solicitantes": solicitantes,
                 "plazos": {n: _dias_habiles(date.today(), n).isoformat() for n in (5, 10, 15, 20)},
                 "productos_json": a_json([{k: p[k] for k in ("id", "referencia", "categoria", "nombre", "variante", "precio_lista", "iva", "base", "maquina")}
                                           for p in productos]),
@@ -384,7 +390,7 @@ async def guardar_cotizacion(request: Request):
     fecha = date.fromisoformat(d["fecha"]) if d.get("fecha") else date.today()
     valores = (cliente_id, fecha, texto("destino"), texto("forma_pago"), texto("tiempo_entrega"), texto("garantia"), texto("vigencia"),
                texto("condiciones_flete"), transporte, texto("nota", 500), texto("observaciones", 1000), texto("responsable"),
-               texto("cargo"), texto("responsable_correo"), texto("responsable_tel"))
+               texto("cargo"), texto("responsable_correo"), texto("responsable_tel"), texto("solicitado_por", 80))
     conn, c = _conn()
     if d.get("id"):
         cot_id = int(d["id"])
@@ -398,14 +404,14 @@ async def guardar_cotizacion(request: Request):
             raise HTTPException(status_code=400, detail="Esta cotización ya es venta: no se puede cambiar")
         c.execute("""UPDATE ventas_cotizaciones SET cliente_id=%s, fecha=%s, destino=%s, forma_pago=%s, tiempo_entrega=%s, garantia=%s,
                      vigencia=%s, condiciones_flete=%s, valor_transporte=%s, nota=%s, observaciones=%s, responsable=%s, cargo=%s,
-                     responsable_correo=%s, responsable_tel=%s WHERE id=%s""", valores + (cot_id,))
+                     responsable_correo=%s, responsable_tel=%s, solicitado_por=%s WHERE id=%s""", valores + (cot_id,))
         c.execute("DELETE FROM ventas_lineas WHERE cotizacion_id = %s", (cot_id,))
     else:
         c.execute("SELECT COALESCE(MAX(numero), 194) + 1 FROM ventas_cotizaciones")
         numero = c.fetchone()[0]
         c.execute("""INSERT INTO ventas_cotizaciones (numero, cliente_id, fecha, destino, forma_pago, tiempo_entrega, garantia, vigencia,
                      condiciones_flete, valor_transporte, nota, observaciones, responsable, cargo, responsable_correo, responsable_tel,
-                     creado_por, tipo) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                     solicitado_por, creado_por, tipo) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                   (numero,) + valores + (request.session.get("username"), "pedido" if d.get("tipo") == "pedido" else "cotizacion"))
         cot_id = c.fetchone()[0]
     for producto_id, desc, cant, valor, iva, pos in lineas:
@@ -479,6 +485,10 @@ async def cambiar_estado(request: Request, cot_id: int):
         c.execute("UPDATE ventas_cotizaciones SET despacho_espera=%s, despacho_fecha=%s WHERE id=%s", (espera, fecha, cot_id))
         c.execute("INSERT INTO ventas_despacho_log (cotizacion_id, espera, fecha, nota, usuario) VALUES (%s,%s,%s,%s,%s)",
                   (cot_id, espera, fecha, nota, request.session.get("username")))
+    elif accion == "solicitado":
+        # Se puede anotar o corregir en cualquier momento (p. ej. quién pide la factura después de la venta)
+        c.execute("UPDATE ventas_cotizaciones SET solicitado_por=%s WHERE id=%s",
+                  ((d.get("solicitado_por") or "").strip()[:80] or None, cot_id))
     elif accion == "copiar":
         c.execute("SELECT COALESCE(MAX(numero), 194) + 1 FROM ventas_cotizaciones")
         numero = c.fetchone()[0]

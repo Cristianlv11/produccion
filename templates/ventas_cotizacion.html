@@ -56,6 +56,12 @@
     <div class="fila" style="grid-template-columns: 1fr auto"><b>Total</b><b style="font-size:1.3rem">{{ pesos2(q.totales.total) }}</b></div>
   </div>
   {% if q.venta_nota %}<p class="inv-sub">📝 {{ q.venta_nota }}</p>{% endif %}
+  <div class="barra-acc" style="margin:8px 0 0; align-items:flex-end">
+    <label class="campo" style="flex:1 1 220px; margin:0">🙋 Solicitado por (interno, no sale en el PDF)
+      <input id="solicitadoLect" list="dlSolicitantes" value="{{ q.solicitado_por }}" placeholder="Ej.: Nilo, Mauro"></label>
+    <button class="inv-btn suave" id="btnSolicitado">Guardar</button><span class="error" id="sError"></span>
+  </div>
+  <datalist id="dlSolicitantes">{% for n in solicitantes %}<option value="{{ n }}">{% endfor %}</datalist>
   {% if q.estado == 'venta' and not q.despachada %}
   {# ===== Despacho: qué se espera, fecha acordada y el porqué de cada cambio ===== #}
   <div class="tabla" style="padding:14px; margin-top:12px">
@@ -117,6 +123,9 @@
     <datalist id="dlPago"><option value="DE CONTADO"><option value="70% ANTICIPADO 30% AL DESPACHO"><option value="50% ANTICIPADO 50% AL DESPACHO"><option value="CRÉDITO 30 DÍAS"></datalist>
     <label class="campo" style="margin-top:10px">Nota (sale debajo de los ítems)<input id="nota" value="{{ q.nota }}"></label>
     <label class="campo" style="margin-top:10px">Observaciones (características, motor incluido, etc.)<textarea id="observaciones" rows="3">{{ q.observaciones }}</textarea></label>
+    <label class="campo" style="margin-top:10px">🙋 Solicitado por (interno: quién pidió la cotización o la factura; no sale en el PDF)
+      <input id="solicitado_por" list="dlSolicitantes" value="{{ q.solicitado_por }}" placeholder="Ej.: Nilo, Mauro"></label>
+    <datalist id="dlSolicitantes">{% for n in solicitantes %}<option value="{{ n }}">{% endfor %}</datalist>
     <details style="margin-top:10px"><summary style="cursor:pointer; color:var(--inv-gris)">Responsable de la cotización</summary>
       <div class="rejilla" style="margin-top:8px">
         <label class="campo">Responsable<input id="responsable" value="{{ q.responsable }}"></label>
@@ -202,6 +211,12 @@
     $('dError').textContent = '';
     const r = await post('despacho', { espera: $('dEspera').value, fecha: $('dFecha').value, nota: $('dNota').value });
     if (r.ok) location.reload(); else $('dError').textContent = r.error;
+  };
+  const bSol = $('btnSolicitado');
+  if (bSol) bSol.onclick = async () => {
+    $('sError').textContent = '';
+    const r = await post('solicitado', { solicitado_por: $('solicitadoLect').value });
+    if (r.ok) { bSol.textContent = '✓ Guardado'; setTimeout(() => bSol.textContent = 'Guardar', 1500); } else $('sError').textContent = r.error;
   };
   document.querySelectorAll('.plazo').forEach(b => b.onclick = () => { $('vEntrega').value = b.dataset.fecha; });
   if (!{{ 'true' if abierta else 'false' }}) return;
@@ -300,7 +315,7 @@
   $('btnTexto').onclick = () => agregar(null, true).querySelector('.descripcion').focus();
 
   const campos = ['fecha', 'destino', 'forma_pago', 'tiempo_entrega', 'garantia', 'vigencia', 'condiciones_flete', 'valor_transporte', 'nota',
-                  'observaciones', 'responsable', 'cargo', 'responsable_correo', 'responsable_tel'];
+                  'observaciones', 'responsable', 'cargo', 'responsable_correo', 'responsable_tel', 'solicitado_por'];
   async function guardar() {
     const datos = { id: cotId, tipo: TIPO, cliente_id: clienteId, lineas: leer() };
     campos.forEach(k => datos[k] = $(k).value);
