@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🔁 Posibles repetidos</h1>
+      <p class="inv-sub">Materiales que parecen el mismo creado varias veces con nombres distintos. En cada grupo diga si son el mismo o no.
+        <b>Son el mismo:</b> escoja con cuál nombre se queda y se unen: se suma lo que hay y todo (recetas, pedidos, compras, movimientos) pasa a ese.
+        <b>Son distintos:</b> el grupo no vuelve a salir.</p>
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  {% if not grupos %}
+  <div class="inv-vacio">✅ No hay materiales repetidos por revisar.</div>
+  {% else %}
+  <p class="inv-sub"><b>{{ grupos|length }}</b> grupo{{ 's' if grupos|length != 1 else '' }} por revisar.</p>
+  {% endif %}
+
+  {% for g in grupos %}
+  <article class="rep-grupo" data-i="{{ loop.index0 }}">
+    {% if g.unidades %}<p class="rep-aviso">⚠ Tienen unidades distintas: no se pueden unir hasta que la corrija (o son distintos).</p>{% endif %}
+    {% for m in g.materiales %}
+    <div class="rep-mat">
+      <label class="rep-queda" title="Se queda con este nombre"><input type="radio" name="queda-{{ g.materiales[0].id }}" value="{{ m.id }}" {{ 'checked' if loop.first else '' }}> Queda</label>
+      <span class="rep-nom"><b>{{ m.nombre }}</b>
+        <small>{{ m.codigo }} · {{ m.categoria }}{% if m.recetas %} · en {{ m.recetas }} receta{{ 's' if m.recetas != 1 else '' }}{% endif %}{% if m.movimientos %} · {{ m.movimientos }} movimiento{{ 's' if m.movimientos != 1 else '' }}{% endif %}</small></span>
+      <span class="rep-stock"><b>{{ fmt(m.stock) }}</b><small>{{ m.unidad }}</small></span>
+      <label class="rep-mismo"><input type="checkbox" class="rMismo" value="{{ m.id }}" checked> Es el mismo</label>
+    </div>
+    {% endfor %}
+    <div class="rep-acc">
+      <span class="error rError"></span>
+      <button class="inv-btn suave rDistintos" data-ids="{{ g.materiales|map(attribute='id')|join(',') }}">✕ Son distintos</button>
+      <button class="inv-btn primario rUnir" {{ 'disabled' if g.unidades else '' }}>🔗 Son el mismo: unir</button>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+
+<style>
+  .rep-grupo { background: #fff; border: 1px solid var(--inv-borde); border-radius: 16px; padding: 10px 14px; margin-bottom: 14px; }
+  .rep-mat { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid #eef2ea; }
+  .rep-mat:first-of-type { border-top: 0; }
+  .rep-mat small { display: block; color: var(--inv-gris); }
+  .rep-stock { text-align: right; min-width: 70px; }
+  .rep-stock b { font-size: 1.2rem; }
+  .rep-queda, .rep-mismo { display: flex; gap: 6px; align-items: center; font-size: .85rem; font-weight: 700; color: var(--inv-gris); white-space: nowrap; }
+  .rep-queda input, .rep-mismo input { width: 22px; height: 22px; }
+  .rep-acc { display: flex; gap: 10px; justify-content: flex-end; align-items: center; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid #eef2ea; }
+  .rep-aviso { color: #92400e; background: #fef3c7; border-radius: 10px; padding: 6px 10px; margin: 0 0 6px; font-weight: 700; }
+  .rep-mat.fuera { opacity: .45; }
+  @media (max-width: 600px) {
+    .rep-mat { grid-template-columns: auto 1fr auto; }
+    .rep-mismo { grid-column: 2 / -1; justify-content: flex-end; }
+  }
+</style>
+<script>
+(function () {
+  document.querySelectorAll('.rep-grupo').forEach(g => {
+    const err = g.querySelector('.rError');
+    const queda = () => { const r = g.querySelector('input[type=radio]:checked'); return r ? r.value : null; };
+    const pintar = () => g.querySelectorAll('.rep-mat').forEach(f => {
+      const mismo = f.querySelector('.rMismo'), radio = f.querySelector('input[type=radio]');
+      if (radio.checked) mismo.checked = true;
+      f.classList.toggle('fuera', !mismo.checked);
+    });
+    g.querySelectorAll('input').forEach(i => i.addEventListener('change', pintar));
+    g.querySelector('.rDistintos').onclick = async () => {
+      err.textContent = '';
+      const r = await invPost('/inventario/repetidos/distintos', { ids: g.querySelector('.rDistintos').dataset.ids.split(',') });
+      if (r.ok) g.remove(); else err.textContent = r.error;
+    };
+    g.querySelector('.rUnir').onclick = async () => {
+      err.textContent = '';
+      const q = queda();
+      const unir = [...g.querySelectorAll('.rMismo:checked')].map(x => x.value).filter(v => v !== q);
+      if (!unir.length) { err.textContent = 'Marque «Es el mismo» en al menos otro material'; return; }
+      const nombre = g.querySelector('input[type=radio]:checked').closest('.rep-mat').querySelector('.rep-nom b').textContent;
+      if (!confirm('Se unen ' + (unir.length + 1) + ' materiales en «' + nombre + '» y se suma lo que hay. ¿Seguir?')) return;
+      const r = await invPost('/inventario/repetidos/unir', { queda: q, unir });
+      if (r.ok) location.reload(); else err.textContent = r.error;
+    };
+  });
+})();
+</script>
+{% endblock %}

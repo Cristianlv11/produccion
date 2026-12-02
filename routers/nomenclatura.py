@@ -169,7 +169,7 @@ def proponer(nombre: str):
     if not fam:
         return None, {}
     a = {}
-    acab = ("INOXIDABLE" if re.search(r"\binox", t) else "GALVANIZADO" if re.search(r"\b(galv|glav)", t) else
+    acab = ("INOXIDABLE" if re.search(r"\b(inox|noxid)", t) else "GALVANIZADO" if re.search(r"\b(galv|glav)", t) else
             "ZINCADO" if re.search(r"\bzinc", t) else "PAVONADO" if "pavonad" in t else "NEGRO" if re.search(r"\bnegr", t) else "")
     med = _medidas(t)
     pulg = [v + '"' for v, u in med if u in ('"', "pulg") or ("/" in v)]

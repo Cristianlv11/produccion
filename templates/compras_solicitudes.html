@@ -23,6 +23,10 @@
   </div>
 
   {% if not solicitudes %}<div class="vacio">{{ {'pedir': '✓ No hay nada pendiente por pedir.', 'llegar': 'No hay nada esperando que llegue.', 'llego': 'Todavía no ha llegado nada.'}[ver] }}</div>{% else %}
+  <div class="sol-buscar">
+    <input type="search" id="solBuscar" placeholder="🔍 Buscar: tornillo 3/8, Luiyi, TPM8…" autocomplete="off" aria-label="Buscar en las solicitudes">
+    <span id="solCuenta"></span>
+  </div>
   <div class="tabla">
     {% for s in solicitudes %}
     {% set marcable = ver == 'pedir' and s.estado == 'pedir' and puede_aprobar %}
@@ -122,6 +126,10 @@
 </dialog>
 
 <style>
+  .sol-buscar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .sol-buscar input { flex: 1 1 260px; min-height: 46px; font-size: 1rem; padding: 6px 14px; border: 1px solid var(--inv-borde); border-radius: 12px; }
+  .sol-buscar span { color: var(--inv-gris); font-weight: 700; }
+  .fila.sol[hidden] { display: none !important; }
   .dlg-xls { width: min(980px, 96vw); max-width: 980px; }
   .dlg-xls [hidden] { display: none !important; }
   .x-hojas { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 8px; }
@@ -190,6 +198,26 @@
     const r = await invPost('/compras/ordenes', { proveedor_id: $('proveedor').value, solicitudes: ids });
     if (r.ok) location.href = '/compras/ordenes/' + r.datos.id; else { $('errorOC').textContent = r.error; btnOC.disabled = false; }
   };
+
+  // ===== Lupita: filtra la lista mientras escribe; lo marcado se queda marcado aunque se oculte =====
+  const buscar = $('solBuscar');
+  if (buscar) {
+    const norm = t => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const filas = [...document.querySelectorAll('.fila.sol')];
+    const textos = filas.map(f => norm(f.textContent));
+    const contar = () => {
+      const marcadas = document.querySelectorAll('.marca:checked').length;
+      const vis = filas.filter(f => !f.hidden).length;
+      $('solCuenta').textContent = (buscar.value.trim() ? vis + ' de ' + filas.length : '') +
+        (marcadas ? (buscar.value.trim() ? ' · ' : '') + marcadas + ' marcada' + (marcadas === 1 ? '' : 's') : '');
+    };
+    buscar.addEventListener('input', () => {
+      const palabras = norm(buscar.value).split(/\s+/).filter(Boolean);
+      filas.forEach((f, i) => { f.hidden = !palabras.every(p => textos[i].includes(p)); });
+      contar();
+    });
+    document.querySelectorAll('.marca').forEach(m => m.addEventListener('change', contar));
+  }
 
   // ===== Subir Excel de solicitud =====
   const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

@@ -233,6 +233,8 @@ from routers.terminados import router as terminados_router
 app.include_router(terminados_router)
 from routers.seguimiento import router as seguimiento_router
 app.include_router(seguimiento_router)
+from routers.repetidos import router as repetidos_router
+app.include_router(repetidos_router)
 app.include_router(excel_ops_router)
 app.include_router(auth_views_router)
 
@@ -410,6 +412,8 @@ def startup():
     asegurar_schema_ventas(c)
     from routers.terminados import asegurar_schema_terminados
     asegurar_schema_terminados(c)
+    from routers.repetidos import asegurar_schema_repetidos
+    asegurar_schema_repetidos(c)
 
     c.execute("""
     CREATE TABLE IF NOT EXISTS tickets(
