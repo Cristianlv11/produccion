@@ -42,13 +42,37 @@
     <span class="error" id="error"></span>
     <button class="inv-btn primario" id="btnGuardar" style="min-width:220px">✔ Guardar y entrar al inventario</button>
   </div>
+  <div id="sinGuardar" class="sin-guardar" hidden role="status">
+    <span>⚠ <b>Todavía no está guardado.</b> La llegada no queda registrada hasta que le dé «Guardar y entrar al inventario».</span>
+    <button class="inv-btn primario" id="btnGuardar2" type="button">✔ Guardar ahora</button>
+  </div>
 </div>
+<style>
+  .sin-guardar { position: sticky; bottom: 0; z-index: 40; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    padding: 10px 14px; border-radius: 14px; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;
+    box-shadow: 0 -6px 20px rgba(0,0,0,.10); }
+  .sin-guardar[hidden] { display: none; }
+  @media (max-width: 760px) { .sin-guardar { bottom: calc(76px + env(safe-area-inset-bottom)); } }
+</style>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
   const lineasOC = {{ oc.lineas|map(attribute='id')|list|tojson }};
   const nombresOC = {{ oc.lineas|map(attribute='nombre')|list|tojson }};
   let factura = null, avisos = [];
+  // Aviso si se sale sin guardar: subir la factura solo la lee y la compara; lo que registra la llegada es el botón de guardar
+  let cambios = false, guardando = false;
+  const marcar = () => { cambios = true; $('sinGuardar').hidden = false; };
+  ['docNum', 'nota'].forEach(id => $(id).addEventListener('input', marcar));
+  $('docTipo').addEventListener('change', marcar);
+  document.querySelectorAll('.cant, .precio').forEach(i => i.addEventListener('input', marcar));
+  window.addEventListener('beforeunload', e => { if (cambios && !guardando) { e.preventDefault(); e.returnValue = ''; } });
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href]');
+    if (!a || !cambios || guardando || a.target === '_blank') return;
+    if (confirm('Todavía no ha guardado la llegada: si se sale, no queda registrada ni entra al inventario.\n\n¿Salir de todas formas?')) cambios = false;
+    else e.preventDefault();
+  }, true);
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtNum = n => (Math.round(n * 100) / 100).toString().replace('.', ',');
 
@@ -85,6 +109,7 @@
     });
   }
   $('archivos').onchange = async () => {
+    marcar();
     const files = [...$('archivos').files].filter(f => /\.(xml|zip)$/i.test(f.name));
     factura = null; avisos = [];
     if (files.length) {
@@ -99,11 +124,13 @@
     }
     pintar();
   };
+  $('btnGuardar2').onclick = () => $('btnGuardar').click();
   $('btnGuardar').onclick = async () => {
     const items = [...document.querySelectorAll('.linea')].filter(f => f.querySelector('.cant') && numCo(f.querySelector('.cant').value) > 0)
       .map(f => ({ linea_id: f.dataset.id, cantidad: f.querySelector('.cant').value, precio: f.querySelector('.precio').value }));
-    if (!items.length) return $('error').textContent = 'Escriba cuánto llegó de al menos un material';
-    if (!$('docNum').value.trim()) return $('error').textContent = 'Escriba el número de la remisión o factura';
+    const falta = t => { $('error').textContent = t; $('error').scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+    if (!items.length) return falta('Escriba cuánto llegó de al menos un material');
+    if (!$('docNum').value.trim()) { falta('Escriba el número de la remisión o factura'); $('docNum').focus(); return; }
     const datos = { items, documento_tipo: $('docTipo').value, documento_numero: $('docNum').value, nota: $('nota').value };
     if (factura) {
       datos.factura = { numero: factura.numero, nit: factura.nit, total: factura.total };
@@ -113,10 +140,10 @@
     const fd = new FormData();
     fd.append('datos', JSON.stringify(datos));
     [...$('archivos').files].forEach(f => fd.append('archivos', f));
-    $('btnGuardar').disabled = true;
+    $('btnGuardar').disabled = true; guardando = true;
     const r = await invForm('/compras/ordenes/{{ oc.id }}/recibir', fd);
     if (r.ok) location.href = '/compras/ordenes/{{ oc.id }}';
-    else { $('error').textContent = r.error; $('btnGuardar').disabled = false; }
+    else { guardando = false; falta(r.error); $('btnGuardar').disabled = false; }
   };
 })();
 </script>
