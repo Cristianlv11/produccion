@@ -55,6 +55,11 @@
         {% elif request and request.session.get("role") == "jefe_tickets" %}
         <a href="/tickets/admin">Panel de Tickets</a>
         <a href="/logout" class="menu-salir">Salir</a>
+        {% elif request and request.session.get("role") == "seguimiento" %}
+        {{ item("/seguimiento", "Pedidos", none) }}
+        {{ item("/terminados", "Terminados", none) }}
+        {{ item("/produccion_en_proceso", "En proceso", none) }}
+        <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "operario" %}
         <a href="/registro_web">Registro Web</a>
         <a href="/tickets/mis_tickets">Mis Tickets</a>

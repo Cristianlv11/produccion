@@ -153,6 +153,11 @@ async def proteger_rutas_administrativas(request: Request, call_next):
         if (path == "/terminados" and request.method in ("GET", "HEAD") and request.session.get("username")
                 and request.session.get("role") in ("ventas", "inventario")):
             return await call_next(request)
+        # Seguimiento de pedidos (Nilton): solo consulta; también lo ven ventas. Con él ve Terminados y Producto en proceso
+        if (request.method in ("GET", "HEAD") and request.session.get("username") and (
+                (path == "/seguimiento" and request.session.get("role") in ("seguimiento", "ventas"))
+                or (path in ("/terminados", "/produccion_en_proceso") and request.session.get("role") == "seguimiento"))):
+            return await call_next(request)
         # Perfil de compras (Karina): solo compras
         if ((path == "/compras" or path.startswith("/compras/")) and request.session.get("username")
                 and request.session.get("role") == "compras"):
@@ -226,6 +231,8 @@ from routers.ventas import router as ventas_router
 app.include_router(ventas_router)
 from routers.terminados import router as terminados_router
 app.include_router(terminados_router)
+from routers.seguimiento import router as seguimiento_router
+app.include_router(seguimiento_router)
 app.include_router(excel_ops_router)
 app.include_router(auth_views_router)
 

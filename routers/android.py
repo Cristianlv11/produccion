@@ -161,7 +161,7 @@ def login_android(request: Request, data: dict):
 
     # Supervisión (admin o supervisor) entra sin operario y usa la pantalla de cortes; inventario, compras y
     # ventas entran sin operario y la app les abre su parte de la web (ver /android/modulos)
-    es_supervision = role in ("admin", "supervisor", "inventario", "compras", "ventas")
+    es_supervision = role in ("admin", "supervisor", "inventario", "compras", "ventas", "seguimiento")
     if not es_supervision and (role != "operario" or not operario_id):
         raise HTTPException(status_code=403, detail="Este usuario no tiene operario asignado")
 
@@ -198,6 +198,8 @@ _ORDENES = {"clave": "ordenes", "titulo": "Órdenes de producción", "descripcio
             "icono": "📋", "tipo": "web", "destino": "/panel"}
 _TERMINADOS = {"clave": "terminados", "titulo": "Terminados en planta", "descripcion": "Máquinas, bases y plataformas ya fabricadas",
                "icono": "🏭", "tipo": "web", "destino": "/terminados"}
+_SEGUIMIENTO = {"clave": "seguimiento", "titulo": "Seguimiento de pedidos", "descripcion": "Qué está en producción y qué falta por despachar",
+                "icono": "📦", "tipo": "web", "destino": "/seguimiento"}
 MODULOS_APP = {
     "operario": [{"clave": "registro", "titulo": "Mi registro", "descripcion": "Registrar mis actividades", "icono": "⏱️",
                   "tipo": "nativo", "destino": "registro"}],
@@ -206,6 +208,7 @@ MODULOS_APP = {
     "inventario": [_INVENTARIO, _COMPRAS, _TERMINADOS],
     "compras": [_COMPRAS],
     "ventas": [_VENTAS],
+    "seguimiento": [_SEGUIMIENTO, _TERMINADOS],
 }
 
 

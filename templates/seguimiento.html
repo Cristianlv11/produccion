@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set sin_tabs = true %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>📦 Seguimiento de pedidos</h1>
+      <p class="inv-sub">Pedidos y ventas confirmados que faltan por despachar: cómo van en producción y qué se espera para despacharlos.
+        Solo para consultar; si algo no cuadra, hable con Lina (ventas) o Paula (producción).</p>
+    </div>
+  </div>
+  {% include "_ventas_tabs.html" %}
+
+  <div class="inv-chips seg-resumen">
+    {% for clave, titulo, ayuda, lista in grupos %}<a href="#g-{{ clave }}">{{ titulo }} ({{ lista|length }})</a>{% endfor %}
+    {% if atrasados %}<span class="chip rojo" style="align-self:center">⚠ {{ atrasados }} con la fecha de entrega vencida</span>{% endif %}
+  </div>
+
+  {% for clave, titulo, ayuda, lista in grupos %}
+  <h2 class="titulo2" id="g-{{ clave }}">{{ titulo }} <small style="color:var(--inv-gris); font-weight:400">({{ lista|length }})</small></h2>
+  <p class="inv-sub" style="margin-top:0">{{ ayuda }}</p>
+  {% if not lista %}<div class="vacio">No hay ninguno.</div>{% else %}
+  <div class="tabla">
+    {% for p in lista %}
+    <div class="fila seg-fila">
+      <div class="seg-cab">
+        <span><b>{{ p.tipo }} N.º {{ p.numero }} · {{ p.cliente }}</b>{% if p.municipio %} <span class="seg-gris">({{ p.municipio }})</span>{% endif %}</span>
+        <div class="seg-chips">
+          {% if p.entrega %}<span class="chip {{ 'rojo' if p.atrasada else 'gris' }}">{{ '⚠ Vencida: ' if p.atrasada else 'Entrega: ' }}{{ p.entrega }}</span>{% endif %}
+          {% if p.recoge %}<span class="chip azul">🏠 La recoge el cliente</span>
+          {% elif p.espera %}<span class="chip ambar">⏳ Espera: {{ p.espera }}</span>{% endif %}
+          {% if p.despacho_fecha %}<span class="chip verde">🚚 Despacho: {{ p.despacho_fecha }}</span>{% endif %}
+        </div>
+      </div>
+      <ul class="seg-lineas">
+        {% for l in p.lineas %}
+        <li><b>{{ l.cantidad }}</b> {{ l.nombre }}{% if l.detalle and l.detalle != l.nombre %} <span class="seg-gris">· {{ l.detalle[:60] }}</span>{% endif %}
+          {% if l.estado == 'lista' %}<span class="chip verde">Lista</span>
+          {% elif l.estado == 'produccion' %}<span class="chip azul">Orden {{ l.orden_id }} · {{ l.porcentaje }}%</span>
+          {% elif l.estado == 'programar' %}<span class="chip ambar">Sin orden</span>{% endif %}
+          {% if l.estado == 'produccion' %}<span class="seg-barra"><span style="width:{{ [l.porcentaje, 100]|min }}%"></span></span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      <small>{% if p.fecha_venta %}Confirmado {{ p.fecha_venta }}{% endif %}{% if p.solicitado_por %} · pidió {{ p.solicitado_por }}{% endif %}{% if p.nota %} · {{ p.nota }}{% endif %}</small>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% endfor %}
+
+  {% if despachados %}
+  <details style="margin-top:22px"><summary style="cursor:pointer; color:var(--inv-gris); font-weight:700">🚚 Despachados en los últimos 15 días ({{ despachados|length }})</summary>
+    <div class="tabla" style="margin-top:8px">
+      {% for p in despachados %}
+      <div class="fila" style="grid-template-columns: 1fr auto">
+        <span><b>{{ p.tipo }} N.º {{ p.numero }} · {{ p.cliente }}</b>
+          <small>{% for l in p.lineas %}{{ l.cantidad }} {{ l.nombre }}{{ ', ' if not loop.last }}{% endfor %}</small></span>
+        <span class="chip verde">{{ p.despachada }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</div>
+<style>
+  .seg-fila { display: block; }
+  .seg-cab { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+  .seg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg-gris { color: var(--inv-gris); font-weight: 400; }
+  .seg-lineas { margin: 8px 0 4px; padding-left: 18px; }
+  .seg-lineas li { margin: 4px 0; }
+  .seg-barra { display: inline-block; width: 80px; height: 8px; background: #e5e7eb; border-radius: 4px; vertical-align: middle; margin-left: 6px; overflow: hidden; }
+  .seg-barra span { display: block; height: 100%; background: #3b82f6; }
+</style>
+{% endblock %}
