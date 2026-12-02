@@ -319,12 +319,16 @@ def ver_ventas(request: Request, ver: str = "abiertas"):
         "valor_ventas": sum((x["total"] for x in todas if x["grupo"] == "ventas"), Decimal(0)),
         "por_programar": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "programar"),
         "listas": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "lista"),
-        "despachos_atrasados": sum(1 for x in todas if x["despacho_atrasado"])})
+        "despachos_atrasados": sum(1 for x in todas if x["despacho_atrasado"]),
+        "por_recoger": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "lista" and x["espera"] == RECOGIDA),
+        "recogida": RECOGIDA})
 
 
 # ===================== Cotización =====================
 
-ESPERAS_DESPACHO = ["Confirmación del cliente", "Abono o pago del cliente", "Transporte (carro)", "Producción",
+# El cliente pasa a recoger a la planta y no ha dicho cuándo: lista en producción, pendiente de recogida
+RECOGIDA = "Recoge el cliente en planta (sin fecha)"
+ESPERAS_DESPACHO = ["Confirmación del cliente", RECOGIDA, "Abono o pago del cliente", "Transporte (carro)", "Producción",
                     "Cargador o accesorio", "Otro"]
 
 
@@ -347,7 +351,7 @@ def ver_cotizacion(request: Request, cot_id: str, tipo: str = "cotizacion"):
     solicitantes = [r[0] for r in c.fetchall()]
     a_json = lambda o: json.dumps(o, default=lambda v: float(v) if isinstance(v, Decimal) else str(v), ensure_ascii=False)  # noqa: E731
     contexto = {"q": q, "productos": productos, "clientes": clientes, "pestana": "cotizaciones",
-                "entrega_sugerida": _dias_habiles(date.today(), 5), "esperas": ESPERAS_DESPACHO, "solicitantes": solicitantes,
+                "entrega_sugerida": _dias_habiles(date.today(), 5), "esperas": ESPERAS_DESPACHO, "recogida": RECOGIDA, "solicitantes": solicitantes,
                 "plazos": {n: _dias_habiles(date.today(), n).isoformat() for n in (5, 10, 15, 20)},
                 "productos_json": a_json([{k: p[k] for k in ("id", "referencia", "categoria", "nombre", "variante", "precio_lista", "iva", "base", "maquina")}
                                           for p in productos]),

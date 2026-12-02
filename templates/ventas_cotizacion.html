@@ -24,6 +24,7 @@
         {% else %}<span class="chip rojo">No se dio{% if q.motivo_perdida %}: {{ q.motivo_perdida }}{% endif %}</span>{% endif %}
         {% if q.estado == 'venta' and q.fecha_entrega %} · Lista en planta para: <b>{{ q.fecha_entrega.strftime('%d/%m/%Y') }}</b>{% endif %}
         {% if q.estado == 'venta' and q.despacho_fecha and not q.despachada %} · 🚚 Despacho: <b>{{ q.despacho_fecha.strftime('%d/%m/%Y') }}</b>{% endif %}
+        {% if q.estado == 'venta' and q.despacho_espera == recogida and not q.despachada %} · 🏠 <b>La recoge el cliente en planta</b> (sin fecha){% endif %}
         {% if q.estado == 'venta' and q.anticipo %} · Anticipo {{ pesos(q.anticipo) }}{% endif %}
         {% if q.estado == 'venta' and q.credito %} · A crédito{% endif %}
       </p>
@@ -88,7 +89,7 @@
   </details>
   {% endif %}
   <div class="barra-acc" style="justify-content:flex-end">
-    {% if q.estado == 'venta' and not q.despachada %}<button class="inv-btn primario" id="btnDespachada">🚚 Marcar como despachada</button>{% endif %}
+    {% if q.estado == 'venta' and not q.despachada %}<button class="inv-btn primario" id="btnDespachada">{{ '✓ El cliente ya la recogió' if q.despacho_espera == recogida else '🚚 Marcar como despachada' }}</button>{% endif %}
     {% if q.estado == 'perdida' %}<button class="inv-btn suave" id="btnReabrir">↺ Volver a abrir</button>{% endif %}
   </div>
   {% else %}
