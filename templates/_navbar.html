@@ -17,6 +17,7 @@
         {{ item("/", "Inicio", none) }}
         {{ item("/panel", "Producción", none) }}
         {{ item("/produccion_en_proceso", "En proceso", none) }}
+        {{ item("/terminados", "Terminados", none) }}
         {{ item("/metricas_operarios", "Métricas", ["/metricas"]) }}
         {{ item("/bonos", "Bonos", ["/bonos"]) }}
         {{ item("/ventas", "Ventas", ["/ventas"]) }}
@@ -28,6 +29,7 @@
         {{ item("/inventario", "Materiales", none) }}
         {{ item("/inventario/pedidos", "Pedidos", ["/inventario/pedidos"]) }}
         {{ item("/inventario/fundicion", "Fundición y mecanizado", none) }}
+        {{ item("/terminados", "Terminados", none) }}
         {{ item("/inventario/movimientos", "Movimientos", none) }}
         {{ item("/inventario/herramientas", "Herramientas", none) }}
         {{ item("/inventario/etiquetas", "Etiquetas", none) }}
@@ -40,6 +42,7 @@
         {{ item("/ventas/clientes", "Clientes", none) }}
         {{ item("/ventas/proyeccion", "Proyección", none) }}
         {{ item("/ventas/precios", "Lista de precios", none) }}
+        {{ item("/terminados", "Terminados", none) }}
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "compras" %}
         {{ item("/compras/solicitudes", "Por comprar", none) }}

@@ -196,12 +196,14 @@ _VENTAS = {"clave": "ventas", "titulo": "Ventas", "descripcion": "Cotizaciones, 
            "icono": "🧾", "tipo": "web", "destino": "/ventas"}
 _ORDENES = {"clave": "ordenes", "titulo": "Órdenes de producción", "descripcion": "Crear y cerrar órdenes, ventas por programar",
             "icono": "📋", "tipo": "web", "destino": "/panel"}
+_TERMINADOS = {"clave": "terminados", "titulo": "Terminados en planta", "descripcion": "Máquinas, bases y plataformas ya fabricadas",
+               "icono": "🏭", "tipo": "web", "destino": "/terminados"}
 MODULOS_APP = {
     "operario": [{"clave": "registro", "titulo": "Mi registro", "descripcion": "Registrar mis actividades", "icono": "⏱️",
                   "tipo": "nativo", "destino": "registro"}],
     "supervisor": [_PRODUCCION],
-    "admin": [_PRODUCCION, _ORDENES, _INVENTARIO, _COMPRAS, _VENTAS],
-    "inventario": [_INVENTARIO, _COMPRAS],
+    "admin": [_PRODUCCION, _ORDENES, _TERMINADOS, _INVENTARIO, _COMPRAS, _VENTAS],
+    "inventario": [_INVENTARIO, _COMPRAS, _TERMINADOS],
     "compras": [_COMPRAS],
     "ventas": [_VENTAS],
 }

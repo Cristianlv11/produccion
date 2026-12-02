@@ -5,7 +5,9 @@
   ("clientes", "/ventas/clientes", "👥", "Clientes"),
   ("proyeccion", "/ventas/proyeccion", "📈", "Proyección"),
   ("precios", "/ventas/precios", "🏷️", "Lista de precios"),
+  ("terminados", "/terminados", "🏭", "Terminados en planta"),
 ] %}
+{% if not sin_tabs %}
 <nav class="inv-tabs" aria-label="Secciones de ventas">
   {% for clave, href, ico, texto in secciones %}
   <a href="{{ href }}" {% if pestana == clave %}class="activo" aria-current="page"{% endif %}>{{ ico }} {{ texto }}</a>
@@ -16,6 +18,7 @@
   <a href="{{ href }}" {% if pestana == clave %}class="activo" aria-current="page"{% endif %}><span>{{ ico }}</span>{{ texto }}</a>
   {% endfor %}
 </nav>
+{% endif %}
 <style>
   .inv-tabs { display: flex !important; }
   .chip { padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: .8rem; white-space: nowrap; display: inline-block; }

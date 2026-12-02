@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set sin_tabs = rol != 'ventas' %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🏭 Terminados en planta</h1>
+      <p class="inv-sub">{% if puede_editar %}Lo que ya está fabricado y en planta: máquinas completas, bases, plataformas y otras partes.
+        Cuando termine algo, súmelo con ＋; cuando salga (despacho o se usa en otra máquina), réstelo con −. Ventas lo ve para saber qué hay antes de dar una fecha.
+        {% else %}Lo que producción ya tiene fabricado en planta. Lo actualiza producción; si algo no cuadra, pregúntele a Paula.{% endif %}</p>
+    </div>
+    {% if puede_editar %}<div class="inv-acciones"><button class="inv-btn primario" id="btnNuevo">＋ Agregar producto terminado</button></div>{% endif %}
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  {% if not hay %}
+  <div class="vacio">Todavía no hay producto terminado registrado.{% if puede_editar %} Use «＋ Agregar producto terminado».{% endif %}</div>
+  {% endif %}
+
+  {% for cat, items in grupos %}
+  <h2 class="titulo2">{{ cat }}</h2>
+  <div class="tabla">
+    {% for i in items %}
+    <div class="fila term-fila">
+      <span style="min-width:0"><b>{{ i.nombre }}</b>
+        <small>{% if i.nota %}{{ i.nota }} · {% endif %}Actualizado {{ i.actualizado }}{% if i.por %} ({{ i.por }}){% endif %}</small></span>
+      <span class="term-cant {{ 'cero' if not i.cantidad else '' }}"><b>{{ i.cantidad }}</b><small>en planta</small></span>
+      {% if puede_editar %}
+      <span class="term-acc">
+        <button class="inv-btn suave btnMover" data-id="{{ i.id }}" data-nombre="{{ i.nombre }}" data-cant="{{ i.cantidad }}" data-signo="-1" aria-label="Restar {{ i.nombre }}" {{ 'disabled' if not i.cantidad else '' }}>−</button>
+        <button class="inv-btn suave btnMover" data-id="{{ i.id }}" data-nombre="{{ i.nombre }}" data-cant="{{ i.cantidad }}" data-signo="1" aria-label="Sumar {{ i.nombre }}">＋</button>
+        <button class="inv-btn suave btnEditar" data-p='{{ {"id": i.id, "nombre": i.nombre, "categoria": i.categoria, "nota": i.nota}|tojson }}' aria-label="Editar {{ i.nombre }}">✏️</button>
+      </span>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+
+  {% if historial %}
+  <details style="margin-top:18px"><summary style="cursor:pointer; color:var(--inv-gris); font-weight:700">Historial de movimientos</summary>
+    <div class="tabla" style="margin-top:8px">
+      {% for h in historial %}
+      <div class="fila" style="grid-template-columns: 1fr auto">
+        <span><b>{{ h.nombre }}</b> · {{ h.motivo }}{% if h.nota %} · {{ h.nota }}{% endif %}
+          <small>{{ h.cuando }} · {{ h.usuario }}</small></span>
+        <span style="text-align:right"><b style="color:{{ '#166534' if h.cambio > 0 else '#991b1b' }}">{{ '+' if h.cambio > 0 else '' }}{{ h.cambio }}</b><small>quedan {{ h.queda }}</small></span>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</div>
+
+<style>
+  .term-fila { grid-template-columns: 1fr auto auto; }
+  .term-cant { text-align: center; min-width: 64px; }
+  .term-cant b { font-size: 1.6rem; display: block; line-height: 1.1; color: var(--inv-verde); }
+  .term-cant.cero b { color: var(--inv-gris); }
+  .term-acc { display: flex; gap: 6px; }
+  .term-acc .inv-btn { min-width: 48px; font-size: 1.2rem; }
+  @media (max-width: 560px) {
+    .term-fila { grid-template-columns: 1fr auto; }
+    .term-acc { grid-column: 1 / -1; justify-content: flex-end; }
+  }
+</style>
+
+{% if puede_editar %}
+<dialog class="inv-dialog" id="dlgP">
+  <form method="dialog" id="formP">
+    <h2 id="tituloP">Producto terminado</h2>
+    <label>¿Qué es?<input id="pNombre" list="dlSug" required placeholder="Ej.: Base carguero de oruga TCO-500" autocomplete="off"></label>
+    <datalist id="dlSug">{% for s in sugerencias %}<option value="{{ s }}">{% endfor %}</datalist>
+    <label>Tipo<select id="pCat">{% for c in categorias %}<option>{{ c }}</option>{% endfor %}</select></label>
+    <label id="lCant">¿Cuántas hay en planta ahora?<input id="pCant" inputmode="numeric" value="1"></label>
+    <label>Nota (opcional)<input id="pNota" placeholder="Ej.: sin motor; apartada para el pedido 210"></label>
+    <label style="display:flex; gap:8px; align-items:center" id="lQuitar"><input type="checkbox" id="pQuitar" style="width:22px;height:22px"> Quitar de la lista</label>
+    <div class="error" id="pError"></div>
+    <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog class="inv-dialog" id="dlgM">
+  <form method="dialog" id="formM">
+    <h2 id="tituloM"></h2>
+    <p class="inv-sub" id="hayM" style="margin:0"></p>
+    <label id="lCantM">¿Cuántas?<input id="mCant" inputmode="numeric" value="1" required></label>
+    <label>Motivo<select id="mMotivo"></select></label>
+    <label>Nota (opcional)<input id="mNota" placeholder="Ej.: pedido 210 · Finca Los Naranjos"></label>
+    <div class="error" id="mError"></div>
+    <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario" id="btnM">Guardar</button></div>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const ENTRA = {{ motivos_entra|tojson }}, SALE = {{ motivos_sale|tojson }};
+  let pid = null, mov = null;
+  function abrir(p) {
+    pid = p ? p.id : null;
+    $('tituloP').textContent = p ? 'Editar producto terminado' : 'Agregar producto terminado';
+    $('pNombre').value = p ? p.nombre : ''; $('pCat').value = p ? p.categoria : {{ categorias[0]|tojson }};
+    $('pNota').value = p ? p.nota : ''; $('pCant').value = '1'; $('pQuitar').checked = false;
+    $('lCant').style.display = p ? 'none' : ''; $('lQuitar').style.display = p ? 'flex' : 'none';
+    $('pError').textContent = ''; $('dlgP').showModal();
+  }
+  $('btnNuevo').onclick = () => abrir(null);
+  document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(JSON.parse(b.dataset.p)));
+  $('formP').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await invPost('/terminados/guardar', { id: pid, nombre: $('pNombre').value, categoria: $('pCat').value,
+      nota: $('pNota').value, cantidad: $('pCant').value, quitar: $('pQuitar').checked });
+    if (r.ok) location.reload(); else $('pError').textContent = r.error;
+  });
+  document.querySelectorAll('.btnMover').forEach(b => b.onclick = () => {
+    const entra = b.dataset.signo === '1';
+    mov = { id: b.dataset.id, signo: entra ? 1 : -1 };
+    $('tituloM').textContent = (entra ? '＋ Entra: ' : '− Sale: ') + b.dataset.nombre;
+    $('hayM').textContent = 'Hay ' + b.dataset.cant + ' en planta.';
+    $('mMotivo').innerHTML = (entra ? ENTRA : SALE).map(m => '<option>' + m + '</option>').join('');
+    $('mCant').value = '1'; $('mNota').value = ''; $('mError').textContent = '';
+    $('btnM').textContent = entra ? 'Sumar' : 'Restar';
+    $('dlgM').showModal();
+  });
+  $('formM').addEventListener('submit', async e => {
+    e.preventDefault();
+    const n = parseInt($('mCant').value, 10);
+    if (!(n > 0)) { $('mError').textContent = 'Escriba cuántas (un número mayor que 0)'; return; }
+    const r = await invPost('/terminados/' + mov.id + '/mover', { cambio: n * mov.signo, motivo: $('mMotivo').value, nota: $('mNota').value });
+    if (r.ok) location.reload(); else $('mError').textContent = r.error;
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}
