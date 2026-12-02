@@ -7,7 +7,8 @@
     <div>
       <h1>🏭 Terminados en planta</h1>
       <p class="inv-sub">{% if puede_editar %}Lo que ya está fabricado y en planta: máquinas completas, bases, plataformas y otras partes.
-        Cuando termine algo, súmelo con ＋; cuando salga (despacho o se usa en otra máquina), réstelo con −. Ventas lo ve para saber qué hay antes de dar una fecha.
+        Cuando termine algo, súmelo con ＋; cuando salga (despacho o se usa en otra máquina), réstelo con −. Lo que esté casi listo anótelo en «⏳ Casi listas» con lo que le falta.
+        Ventas lo ve para saber qué hay antes de dar una fecha.
         {% else %}Lo que producción ya tiene fabricado en planta. Lo actualiza producción; si algo no cuadra, pregúntele a Paula.{% endif %}</p>
     </div>
     {% if puede_editar %}<div class="inv-acciones"><button class="inv-btn primario" id="btnNuevo">＋ Agregar producto terminado</button></div>{% endif %}
@@ -25,12 +26,14 @@
     {% for i in items %}
     <div class="fila term-fila">
       <span style="min-width:0"><b>{{ i.nombre }}</b>
+        {% if i.casi %}<span class="chip ambar casi-chip">⏳ {{ i.casi }} casi lista{{ 's' if i.casi > 1 else '' }} · falta: {{ i.falta }}</span>{% endif %}
         <small>{% if i.nota %}{{ i.nota }} · {% endif %}Actualizado {{ i.actualizado }}{% if i.por %} ({{ i.por }}){% endif %}</small></span>
-      <span class="term-cant {{ 'cero' if not i.cantidad else '' }}"><b>{{ i.cantidad }}</b><small>en planta</small></span>
+      <span class="term-cant {{ 'cero' if not i.cantidad else '' }}"><b>{{ i.cantidad }}</b><small>lista{{ '' if i.cantidad == 1 else 's' }}</small></span>
       {% if puede_editar %}
       <span class="term-acc">
         <button class="inv-btn suave btnMover" data-id="{{ i.id }}" data-nombre="{{ i.nombre }}" data-cant="{{ i.cantidad }}" data-signo="-1" aria-label="Restar {{ i.nombre }}" {{ 'disabled' if not i.cantidad else '' }}>−</button>
-        <button class="inv-btn suave btnMover" data-id="{{ i.id }}" data-nombre="{{ i.nombre }}" data-cant="{{ i.cantidad }}" data-signo="1" aria-label="Sumar {{ i.nombre }}">＋</button>
+        <button class="inv-btn suave btnMover" data-id="{{ i.id }}" data-nombre="{{ i.nombre }}" data-cant="{{ i.cantidad }}" data-casi="{{ i.casi }}" data-signo="1" aria-label="Sumar {{ i.nombre }}">＋</button>
+        <button class="inv-btn suave btnCasi" data-p='{{ {"id": i.id, "nombre": i.nombre, "casi": i.casi, "falta": i.falta}|tojson }}' aria-label="Casi listas de {{ i.nombre }}" title="Casi listas">⏳</button>
         <button class="inv-btn suave btnEditar" data-p='{{ {"id": i.id, "nombre": i.nombre, "categoria": i.categoria, "nota": i.nota}|tojson }}' aria-label="Editar {{ i.nombre }}">✏️</button>
       </span>
       {% endif %}
@@ -46,7 +49,7 @@
       <div class="fila" style="grid-template-columns: 1fr auto">
         <span><b>{{ h.nombre }}</b> · {{ h.motivo }}{% if h.nota %} · {{ h.nota }}{% endif %}
           <small>{{ h.cuando }} · {{ h.usuario }}</small></span>
-        <span style="text-align:right"><b style="color:{{ '#166534' if h.cambio > 0 else '#991b1b' }}">{{ '+' if h.cambio > 0 else '' }}{{ h.cambio }}</b><small>quedan {{ h.queda }}</small></span>
+        <span style="text-align:right">{% if h.cambio %}<b style="color:{{ '#166534' if h.cambio > 0 else '#991b1b' }}">{{ '+' if h.cambio > 0 else '' }}{{ h.cambio }}</b>{% else %}<b style="color:#92400e">⏳</b>{% endif %}<small>quedan {{ h.queda }} listas</small></span>
       </div>
       {% endfor %}
     </div>
@@ -60,6 +63,8 @@
   .term-cant b { font-size: 1.6rem; display: block; line-height: 1.1; color: var(--inv-verde); }
   .term-cant.cero b { color: var(--inv-gris); }
   .term-acc { display: flex; gap: 6px; }
+  .casi-chip { white-space: normal; margin: 4px 0 2px; }
+  .inv-dialog [hidden] { display: none !important; }
   .term-acc .inv-btn { min-width: 48px; font-size: 1.2rem; }
   @media (max-width: 560px) {
     .term-fila { grid-template-columns: 1fr auto; }
@@ -74,7 +79,9 @@
     <label>¿Qué es?<input id="pNombre" list="dlSug" required placeholder="Ej.: Base carguero de oruga TCO-500" autocomplete="off"></label>
     <datalist id="dlSug">{% for s in sugerencias %}<option value="{{ s }}">{% endfor %}</datalist>
     <label>Tipo<select id="pCat">{% for c in categorias %}<option>{{ c }}</option>{% endfor %}</select></label>
-    <label id="lCant">¿Cuántas hay en planta ahora?<input id="pCant" inputmode="numeric" value="1"></label>
+    <div id="lCant" class="fila2"><label>Listas (terminadas)<input id="pCant" inputmode="numeric" value="0"></label>
+      <label>Casi listas<input id="pCasi" inputmode="numeric" value="0"></label></div>
+    <label id="lFalta" hidden>¿Qué les falta a las casi listas?<input id="pFalta" placeholder="Ej.: guacal y zuncho; falta el exhosto"></label>
     <label>Nota (opcional)<input id="pNota" placeholder="Ej.: sin motor; apartada para el pedido 210"></label>
     <label style="display:flex; gap:8px; align-items:center" id="lQuitar"><input type="checkbox" id="pQuitar" style="width:22px;height:22px"> Quitar de la lista</label>
     <div class="error" id="pError"></div>
@@ -89,10 +96,23 @@
     <p class="inv-sub" id="hayM" style="margin:0"></p>
     <label id="lCantM">¿Cuántas?<input id="mCant" inputmode="numeric" value="1" required></label>
     <label>Motivo<select id="mMotivo"></select></label>
+    <label id="lDeCasi" style="display:flex; gap:8px; align-items:center" hidden><input type="checkbox" id="mDeCasi" style="width:22px;height:22px" checked> <span id="tDeCasi"></span></label>
     <label>Nota (opcional)<input id="mNota" placeholder="Ej.: pedido 210 · Finca Los Naranjos"></label>
     <div class="error" id="mError"></div>
     <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
       <button type="submit" class="inv-btn primario" id="btnM">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog class="inv-dialog" id="dlgC">
+  <form method="dialog" id="formC">
+    <h2 id="tituloC"></h2>
+    <p class="inv-sub" style="margin:0">Las que ya casi están (les falta un paso o un insumo). Cuando las termine, súmelas con ＋ y salen de aquí solas.</p>
+    <label>¿Cuántas hay casi listas?<input id="cCasi" inputmode="numeric" required></label>
+    <label>¿Qué les falta?<input id="cFalta" placeholder="Ej.: guacal y zuncho; falta el exhosto"></label>
+    <div class="error" id="cError"></div>
+    <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button></div>
   </form>
 </dialog>
 
@@ -105,16 +125,18 @@
     pid = p ? p.id : null;
     $('tituloP').textContent = p ? 'Editar producto terminado' : 'Agregar producto terminado';
     $('pNombre').value = p ? p.nombre : ''; $('pCat').value = p ? p.categoria : {{ categorias[0]|tojson }};
-    $('pNota').value = p ? p.nota : ''; $('pCant').value = '1'; $('pQuitar').checked = false;
+    $('pNota').value = p ? p.nota : ''; $('pCant').value = '0'; $('pCasi').value = '0'; $('pFalta').value = ''; $('lFalta').hidden = true;
+    $('pQuitar').checked = false;
     $('lCant').style.display = p ? 'none' : ''; $('lQuitar').style.display = p ? 'flex' : 'none';
     $('pError').textContent = ''; $('dlgP').showModal();
   }
   $('btnNuevo').onclick = () => abrir(null);
+  $('pCasi').addEventListener('input', () => { $('lFalta').hidden = !(parseInt($('pCasi').value, 10) > 0); });
   document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(JSON.parse(b.dataset.p)));
   $('formP').addEventListener('submit', async e => {
     e.preventDefault();
     const r = await invPost('/terminados/guardar', { id: pid, nombre: $('pNombre').value, categoria: $('pCat').value,
-      nota: $('pNota').value, cantidad: $('pCant').value, quitar: $('pQuitar').checked });
+      nota: $('pNota').value, cantidad: $('pCant').value, casi: $('pCasi').value, falta: $('pFalta').value, quitar: $('pQuitar').checked });
     if (r.ok) location.reload(); else $('pError').textContent = r.error;
   });
   document.querySelectorAll('.btnMover').forEach(b => b.onclick = () => {
@@ -125,14 +147,30 @@
     $('mMotivo').innerHTML = (entra ? ENTRA : SALE).map(m => '<option>' + m + '</option>').join('');
     $('mCant').value = '1'; $('mNota').value = ''; $('mError').textContent = '';
     $('btnM').textContent = entra ? 'Sumar' : 'Restar';
+    const casi = parseInt(b.dataset.casi || '0', 10);
+    $('lDeCasi').hidden = !(entra && casi > 0); $('mDeCasi').checked = true;
+    $('tDeCasi').textContent = 'Eran de las ' + casi + ' casi listas (se descuentan de ahí)';
     $('dlgM').showModal();
   });
   $('formM').addEventListener('submit', async e => {
     e.preventDefault();
     const n = parseInt($('mCant').value, 10);
     if (!(n > 0)) { $('mError').textContent = 'Escriba cuántas (un número mayor que 0)'; return; }
-    const r = await invPost('/terminados/' + mov.id + '/mover', { cambio: n * mov.signo, motivo: $('mMotivo').value, nota: $('mNota').value });
+    const r = await invPost('/terminados/' + mov.id + '/mover', { cambio: n * mov.signo, motivo: $('mMotivo').value, nota: $('mNota').value,
+      de_casi: !$('lDeCasi').hidden && $('mDeCasi').checked });
     if (r.ok) location.reload(); else $('mError').textContent = r.error;
+  });
+  let cid = null;
+  document.querySelectorAll('.btnCasi').forEach(b => b.onclick = () => {
+    const p = JSON.parse(b.dataset.p); cid = p.id;
+    $('tituloC').textContent = '⏳ Casi listas: ' + p.nombre;
+    $('cCasi').value = p.casi; $('cFalta').value = p.falta; $('cError').textContent = '';
+    $('dlgC').showModal();
+  });
+  $('formC').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await invPost('/terminados/' + cid + '/casi', { casi: $('cCasi').value, falta: $('cFalta').value });
+    if (r.ok) location.reload(); else $('cError').textContent = r.error;
   });
 })();
 </script>
