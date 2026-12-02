@@ -91,9 +91,14 @@
   <div class="barra-acc" style="justify-content:flex-end">
     {% if q.estado == 'venta' and not q.despachada %}<button class="inv-btn primario" id="btnDespachada">{{ '✓ El cliente ya la recogió' if q.despacho_espera == recogida else '🚚 Marcar como despachada' }}</button>{% endif %}
     {% if q.estado == 'perdida' %}<button class="inv-btn suave" id="btnReabrir">↺ Volver a abrir</button>{% endif %}
+    {% if q.estado == 'venta' and not q.despachada %}{% if q.lineas|selectattr('orden_id')|list %}<small style="color:var(--inv-gris)">Ya está en producción: para corregirlo hable con Paula.</small>
+    {% else %}<button class="inv-btn suave" id="btnCorregir">✏️ Corregir {{ 'pedido' if pedido else 'venta' }}</button>{% endif %}{% endif %}
   </div>
   {% else %}
   {# ===== Cotización abierta: se edita ===== #}
+  {% if q.en_correccion %}<div class="tabla" style="padding:10px 14px; margin-bottom:12px; background:#fef3c7; border-color:#fcd34d; color:#92400e">
+    ✏️ <b>En corrección.</b> Este {{ 'pedido' if pedido else 'negocio' }} ya estaba confirmado; corrija lo que haga falta y vuelva a confirmarlo
+    {% if not pedido %}con «✔ El cliente aceptó»{% else %}con «Guardar pedido»{% endif %}. Hasta entonces producción no lo ve.</div>{% endif %}
   <div class="tabla" style="padding:14px; margin-bottom:12px">
     <div class="rejilla">
       <label class="campo" style="grid-column: span 2">Cliente
@@ -181,18 +186,29 @@
   <form method="dialog" id="formVenta">
     <h2>{{ 'Confirmar el pedido' if pedido else 'El cliente aceptó' }}</h2>
     <p class="sub">{{ 'El pedido' if pedido else 'La cotización pasa a venta y' }} le llega a producción para programarlo.</p>
-    <label>¿Para cuándo debe estar lista en planta?<input id="vEntrega" type="date" value="{{ entrega_sugerida }}" required></label>
+    <label>¿Para cuándo debe estar lista en planta?<input id="vEntrega" type="date" value="{{ q.fecha_entrega or entrega_sugerida }}" required></label>
     <div class="barra-acc" style="margin:4px 0 0; gap:6px">
       {% for n, f in plazos.items() %}<button type="button" class="inv-btn suave plazo" data-fecha="{{ f }}" style="min-height:36px">{{ n }} días</button>{% endfor %}
     </div>
     <small style="color:var(--inv-gris)">Días hábiles. Maquinaria normal: 5. Proyectos: según materiales y producción. El despacho se acuerda aparte con el cliente.</small>
     <label>Forma de pago<input id="vPago" list="dlPago" value="{{ q.forma_pago }}"></label>
-    <div class="fila2"><label>Anticipo recibido ($)<input id="vAnticipo" inputmode="decimal"></label>
-      <label style="display:flex; gap:8px; align-items:center; margin-top:24px"><input type="checkbox" id="vCredito" style="width:22px;height:22px"> Tiene crédito</label></div>
-    <label>Nota para producción (opcional)<input id="vNota" placeholder="Ej.: con motor, entregar en bodega del cliente"></label>
+    <div class="fila2"><label>Anticipo recibido ($)<input id="vAnticipo" inputmode="decimal" value="{{ q.anticipo|int if q.anticipo else '' }}"></label>
+      <label style="display:flex; gap:8px; align-items:center; margin-top:24px"><input type="checkbox" id="vCredito" style="width:22px;height:22px" {{ 'checked' if q.credito else '' }}> Tiene crédito</label></div>
+    <label>Nota para producción (opcional)<input id="vNota" placeholder="Ej.: con motor, entregar en bodega del cliente" value="{{ q.venta_nota or '' }}"></label>
     <div class="error" id="vError"></div>
     <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
       <button type="submit" class="inv-btn primario">{{ 'Confirmar pedido' if pedido else 'Pasar a venta' }}</button></div>
+  </form>
+</dialog>
+
+<dialog class="inv-dialog" id="dlgCorregir">
+  <form method="dialog" id="formCorregir">
+    <h2>✏️ Corregir {{ 'pedido' if pedido else 'venta' }} N.º {{ q.numero }}</h2>
+    <p class="inv-sub" style="margin:0">Vuelve a borrador para que lo corrija; después lo confirma otra vez. Mientras tanto producción no lo ve. Queda anotado en el historial.</p>
+    <label>¿Qué hay que corregir?<input id="cMotivo" required placeholder="Ej.: era sin motor; cambió la cantidad"></label>
+    <div class="error" id="cError"></div>
+    <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Corregir</button></div>
   </form>
 </dialog>
 
@@ -205,6 +221,15 @@
   if (cop) cop.onclick = async () => { const r = await post('copiar'); if (r.ok) location.href = '/ventas/cotizacion/' + r.datos.id; else alert(r.error); };
   const desp = $('btnDespachada');
   if (desp) desp.onclick = async () => { if (!confirm('¿Ya se despachó al cliente?')) return; const r = await post('despachada'); if (r.ok) location.reload(); else alert(r.error); };
+  const corr = $('btnCorregir');
+  if (corr) {
+    corr.onclick = () => { $('cMotivo').value = ''; $('cError').textContent = ''; $('dlgCorregir').showModal(); };
+    $('formCorregir').addEventListener('submit', async e => {
+      e.preventDefault();
+      const r = await post('corregir', { motivo: $('cMotivo').value });
+      if (r.ok) location.reload(); else $('cError').textContent = r.error;
+    });
+  }
   const reab = $('btnReabrir');
   if (reab) reab.onclick = async () => { const r = await post('reabrir'); if (r.ok) location.reload(); else alert(r.error); };
   const bDesp = $('btnDespacho');

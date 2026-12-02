@@ -269,6 +269,8 @@ def _cotizacion(c, cot_id):
               (cot_id,))
     q["despacho_log"] = [{"espera": r[0] or "", "fecha": r[1].strftime("%d/%m/%Y") if r[1] else "", "nota": r[2] or "",
                           "usuario": r[3] or "", "cuando": r[4].strftime("%d/%m/%Y %H:%M")} for r in c.fetchall()]
+    # Corregir un pedido o venta confirmado: solo mientras producción no haya creado ninguna orden y no se haya despachado
+    q["en_correccion"] = q["estado"] == "abierta" and any(h["espera"] == CORRECCION for h in q["despacho_log"])
     return q
 
 
@@ -326,6 +328,8 @@ def ver_ventas(request: Request, ver: str = "abiertas"):
 
 # ===================== Cotización =====================
 
+# Al corregir un pedido o venta ya confirmado vuelve a borrador; queda en el historial con el motivo
+CORRECCION = "Corrección"
 # El cliente pasa a recoger a la planta y no ha dicho cuándo: lista en producción, pendiente de recogida
 RECOGIDA = "Recoge el cliente en planta (sin fecha)"
 ESPERAS_DESPACHO = ["Confirmación del cliente", RECOGIDA, "Abono o pago del cliente", "Transporte (carro)", "Producción",
@@ -450,7 +454,8 @@ async def pasar_a_venta(request: Request, cot_id: int):
     if maquinas:
         cliente = q["cliente"]["nombre"] if q["cliente"] else ""
         origen = "pedido" if q["tipo"] == "pedido" else "cotización"
-        avisar_roles(c, ["admin"], f"🧾 *Nueva venta para programar* · {origen} {q['numero']} · {cliente}\n"
+        titulo = "Venta corregida para programar" if q["en_correccion"] else "Nueva venta para programar"
+        avisar_roles(c, ["admin"], f"🧾 *{titulo}* · {origen} {q['numero']} · {cliente}\n"
                      + "\n".join(maquinas) + f"\nLista en planta para: {entrega.strftime('%d/%m/%Y')}\n{URL_APP}/panel",
                      excepto=request.session.get("username"))
     conn.close()
@@ -489,6 +494,17 @@ async def cambiar_estado(request: Request, cot_id: int):
         c.execute("UPDATE ventas_cotizaciones SET despacho_espera=%s, despacho_fecha=%s WHERE id=%s", (espera, fecha, cot_id))
         c.execute("INSERT INTO ventas_despacho_log (cotizacion_id, espera, fecha, nota, usuario) VALUES (%s,%s,%s,%s,%s)",
                   (cot_id, espera, fecha, nota, request.session.get("username")))
+    elif accion == "corregir" and q["estado"] == "venta" and not q["despachada"]:
+        if any(l["orden_id"] for l in q["lineas"]):
+            conn.close()
+            raise HTTPException(status_code=400, detail="Producción ya creó la orden de este pedido: para cambiarlo hable con Paula")
+        motivo = (d.get("motivo") or "").strip()[:300]
+        if not motivo:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Escriba qué hay que corregir")
+        c.execute("UPDATE ventas_cotizaciones SET estado='abierta' WHERE id=%s", (cot_id,))
+        c.execute("INSERT INTO ventas_despacho_log (cotizacion_id, espera, nota, usuario) VALUES (%s,%s,%s,%s)",
+                  (cot_id, CORRECCION, motivo, request.session.get("username")))
     elif accion == "solicitado":
         # Se puede anotar o corregir en cualquier momento (p. ej. quién pide la factura después de la venta)
         c.execute("UPDATE ventas_cotizaciones SET solicitado_por=%s WHERE id=%s",
