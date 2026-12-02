@@ -155,7 +155,8 @@ def _medidas(t):
     t = re.sub(r'(\d)\s*-\s*(\d+/\d+)', r"\1 \2", t)
     t = re.sub(r'(\d)\.\s*(\d+/\d+)', r"\1 \2", t)
     salida = []
-    for m in re.finditer(r'(\d+\s+\d+/\d+|\d+/\d+|\d+(?:[.,]\d+)?)(\s*(mm|"|pulg|m\b))?', t):
+    # «G2 3/8» es grado 2 y diámetro 3/8, no 2 3/8: el número pegado a la g (o a °/º) no es medida
+    for m in re.finditer(r'(?<![g°º\d])(\d+\s+\d+/\d+|\d+/\d+|\d+(?:[.,]\d+)?)(\s*(mm|"|pulg|m\b))?', t):
         val, unidad = m.group(1), (m.group(3) or "")
         salida.append((re.sub(r"\s+", " ", val), unidad))
     return salida

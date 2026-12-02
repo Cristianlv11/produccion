@@ -914,6 +914,242 @@ def solicitudes_excel(request: Request, desde: str = "", hasta: str = ""):
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
+# ===================== Solicitudes desde un Excel (listas de tornillería de cada máquina) =====================
+# Luiyi y Sebastián mandan un Excel con una hoja por máquina («N.º DE PIEZA» y «CANTIDAD»), o el formato de siempre
+# («Herramienta o material requerido», «Cantidad solicitada»…). Se suman las piezas repetidas entre las hojas escogidas
+# y cada una se enlaza con el inventario de Carlos; lo que Karina enlaza a mano queda como alias para la próxima vez.
+
+COLUMNAS_SOLICITUD = {
+    "solicitante": ("nombre solicitante", "solicitante", "solicitado por", "quien solicita"),
+    "material": ("n.o de pieza", "no de pieza", "n de pieza", "numero de pieza", "pieza", "herramienta o material",
+                 "material", "descripcion", "item", "articulo", "producto", "referencia", "nombre"),
+    "cantidad": ("cantidad", "cant"),
+    "observacion": ("observacion", "para que", "uso", "maquina"),
+    "nota": ("notas", "nota"),
+}
+
+
+def _columna_solicitud(texto):
+    t = re.sub(r"[º°]", "o", limpiar(str(texto or "")).lower()).strip(" .:")
+    if not t:
+        return None
+    for campo, claves in COLUMNAS_SOLICITUD.items():
+        if any(t == k or t.startswith(k) for k in claves):
+            return campo
+    return None
+
+
+def _corregir_texto(t):
+    """Errores de digitación frecuentes en las listas: «TORN ILLO», «GALVAN IZADA», «ARANDELAPLANA», «1"GALVANIZADO»."""
+    t = re.sub(r"\s+", " ", str(t or "")).strip()
+    t = re.sub(r"(?i)\btorn\s+illo", "TORNILLO", t)
+    t = re.sub(r"(?i)\bgalvan\s+iza", "GALVANIZA", t)
+    t = re.sub(r"(?i)\b(arandela|tornillo|tuerca|guasa)(plana|hexagonal|ancha|estrecha)", r"\1 \2", t)
+    t = re.sub(r'"(?=[A-Za-z])', '" ', t)
+    return t
+
+
+def leer_solicitud_excel(datos: bytes):
+    """[{hoja, texto, cantidad, solicitante, observacion, nota}] de todas las hojas que tengan columnas de pieza y cantidad."""
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(datos), read_only=True, data_only=True)
+    filas, hojas = [], []
+    for ws in wb.worksheets:
+        todas = [list(r) for r in ws.iter_rows(values_only=True)]
+        for i, f in enumerate(todas[:15]):
+            mapa = {}
+            for j, celda in enumerate(f):
+                campo = _columna_solicitud(celda) if isinstance(celda, str) else None
+                if campo and campo not in mapa:
+                    mapa[campo] = j
+            if "material" in mapa and "cantidad" in mapa:
+                break
+        else:
+            continue
+        n = 0
+        for f in todas[i + 1:]:
+            def val(campo):
+                j = mapa.get(campo)
+                v = f[j] if j is not None and j < len(f) else None
+                return re.sub(r"\s+", " ", str(v)).strip() if v not in (None, "") else ""
+            texto = _corregir_texto(val("material"))
+            if not texto or texto.upper().startswith(("TOTAL", "N.º DE PIEZA")):
+                continue
+            try:
+                cantidad = Decimal(val("cantidad").replace(",", "."))
+            except (InvalidOperation, ValueError):
+                continue
+            if cantidad <= 0:
+                continue
+            filas.append({"hoja": ws.title.strip(), "texto": texto[:200], "cantidad": cantidad, "solicitante": val("solicitante")[:80],
+                          "observacion": val("observacion")[:150], "nota": val("nota")[:300]})
+            n += 1
+        if n:
+            hojas.append({"nombre": ws.title.strip(), "filas": n})
+    return filas, hojas
+
+
+# Lo que no cambia la pieza: «hexagonal» y «plana» son lo normal, y la rosca casi nunca se escribe
+_ATRIB_IGNORABLES = {("tipo", "HEXAGONAL"), ("tipo", "PLANA"), ("cabeza", "HEXAGONAL")}
+
+
+def _contexto_materiales(c):
+    c.execute("SELECT id, codigo, nombre, unidad, stock FROM inv_materiales WHERE COALESCE(activo, TRUE)")
+    filas = c.fetchall()
+    info = {r[0]: {"id": r[0], "codigo": r[1] or "", "nombre": r[2], "unidad": r[3] or "und", "stock": r[4]} for r in filas}
+    por_nombre = {limpiar(r[2]): r[0] for r in filas}
+    c.execute("SELECT material_id, texto FROM inv_alias")
+    alias = {limpiar(t): i for i, t in c.fetchall() if i in info}
+    por_nombre.update(alias)
+    firmas = [(r[0], *firma(r[2])) for r in filas]
+    return {"info": info, "por_nombre": por_nombre, "firmas": firmas}
+
+
+def emparejar_pieza(texto, ctx):
+    """(material_id seguro o None, [ids sugeridos]). Seguro: nombre o alias exacto, o mismas medidas sin nada que no cuadre."""
+    exacto = ctx["por_nombre"].get(limpiar(texto))
+    if exacto:
+        return exacto, []
+    fam, at = firma(texto)
+    mid = buscar_material(texto, ctx["firmas"], ctx["por_nombre"])
+    if mid and fam:
+        mat = next((m[2] for m in ctx["firmas"] if m[0] == mid), {})
+        # Todo lo que pide el Excel (grado, acabado…) debe estar en el material; si no, se sugiere pero lo confirma Karina
+        if all(mat.get(k) == v or (k, v) in _ATRIB_IGNORABLES or k == "rosca" for k, v in at.items()):
+            return mid, []
+    sugeridos = []
+    if fam and at:
+        puntos = []
+        for i, mfam, mat in ctx["firmas"]:
+            if mfam != fam:
+                continue
+            # Otra medida, otro grado u otro tipo es otra pieza; el acabado (zincado/galvanizado) solo baja en la lista
+            if "diametro" in at and mat.get("diametro") != at["diametro"]:
+                continue
+            if any(k in mat and mat[k] != v and k not in ("acabado", "rosca") and (k, v) not in _ATRIB_IGNORABLES
+                   for k, v in at.items()):
+                continue
+            p = sum(2 if k in ("diametro", "largo") else 1 for k, v in at.items() if mat.get(k) == v)
+            p -= sum(2 for k, v in at.items() if k == "acabado" and k in mat and mat[k] != v)
+            puntos.append((p, i))
+        sugeridos = [i for p, i in sorted(puntos, key=lambda x: -x[0])[:4]]
+    if mid and mid not in sugeridos:
+        sugeridos.insert(0, mid)
+    if not fam:  # sin familia reconocida (poleas, pines, cuñas…): por palabras del nombre, sin contar medidas
+        palabras = [w for w in re.findall(r"[a-z]+", limpiar(texto).lower()) if len(w) > 3]
+        p = set(palabras)
+        puntos = []
+        for i, m in ctx["info"].items():
+            q = {w for w in _palabras(m["nombre"]) if w.isalpha() and len(w) > 3}
+            # La primera palabra dice qué es («perno», «polea»): debe estar en el nombre del material
+            if p and q and palabras[0] in q:
+                s = len(p & q) / min(len(p), len(q))
+                if s >= 0.5:
+                    puntos.append((s, i))
+        sugeridos = [i for s, i in sorted(puntos, key=lambda x: -x[0])[:4]]
+    return None, sugeridos
+
+
+@router.post("/compras/solicitudes/leer_excel")
+async def leer_excel_solicitud(request: Request, archivo: UploadFile = File(...)):
+    """Lee el Excel y devuelve las piezas (sumadas por hoja) enlazadas con el inventario, sin guardar nada."""
+    _permitido(request)
+    datos = await archivo.read()
+    if len(datos) > MAX_ARCHIVO:
+        raise HTTPException(status_code=400, detail="El archivo pesa más de 12 MB")
+    if not (archivo.filename or "").lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Suba el Excel (.xlsx). Si es .xls viejo, ábralo y guárdelo como .xlsx")
+    try:
+        filas, hojas = leer_solicitud_excel(datos)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="No se pudo leer el Excel")
+    if not filas:
+        raise HTTPException(status_code=400, detail="No encontré las columnas de la pieza y la cantidad (por ejemplo «N.º DE PIEZA» y «CANTIDAD»)")
+    conn, c = _conn()
+    ctx = _contexto_materiales(c)
+    conn.close()
+    # Se juntan las filas que son la misma pieza (el mismo material, o el mismo texto si no se reconoce)
+    piezas, orden = {}, []
+    for f in filas:
+        mid, sug = emparejar_pieza(f["texto"], ctx)
+        # Sin material: la misma familia y medidas es la misma pieza aunque esté escrita distinto («18x1"» y «18 x 1"»)
+        fam, at = firma(f["texto"])
+        clave = (f"m{mid}" if mid else "f" + fam + json.dumps(at, sort_keys=True) if fam and at
+                 else "t" + re.sub(r"[^A-Z0-9/]", "", limpiar(f["texto"])))
+        if clave not in piezas:
+            piezas[clave] = {"texto": f["texto"], "material_id": mid, "sugeridos": sug, "por_hoja": {}, "textos": [],
+                             "solicitantes": [], "observaciones": [], "notas": []}
+            orden.append(clave)
+        p = piezas[clave]
+        p["por_hoja"][f["hoja"]] = float(Decimal(str(p["por_hoja"].get(f["hoja"], 0))) + f["cantidad"])
+        for k, v in (("textos", f["texto"]), ("solicitantes", f["solicitante"]), ("observaciones", f["observacion"]), ("notas", f["nota"])):
+            if v and v not in p[k]:
+                p[k].append(v)
+    salida = [piezas[k] for k in orden]
+    usados = {p["material_id"] for p in salida if p["material_id"]} | {i for p in salida for i in p["sugeridos"]}
+    info = {i: ctx["info"][i] for i in usados}
+    return Response(json.dumps({"ok": True, "hojas": hojas, "piezas": salida, "materiales": info}, default=_json),
+                    media_type="application/json")
+
+
+@router.post("/compras/solicitudes/importar")
+async def importar_solicitudes(request: Request):
+    """Crea las solicitudes revisadas por Karina; los enlaces que hizo a mano quedan como alias."""
+    _permitido(request)
+    d = await request.json()
+    items = d.get("items") or []
+    if not items:
+        raise HTTPException(status_code=400, detail="No hay nada marcado para solicitar")
+    prioridad = d.get("prioridad") if d.get("prioridad") in ("necesaria", "si_se_consigue") else None
+    usuario = request.session.get("username")
+    por = re.sub(r"\s+", " ", d.get("solicitado_por") or "").strip()[:80] or usuario
+    conn, c = _conn()
+    c.execute("SELECT id, nombre FROM inv_materiales WHERE COALESCE(activo, TRUE)")
+    nombres = {r[0]: r[1] for r in c.fetchall()}
+    creadas, alias = 0, 0
+    for it in items:
+        try:
+            cantidad = Decimal(str(it.get("cantidad")).replace(",", ".").strip())
+        except (InvalidOperation, ValueError):
+            continue
+        if not cantidad.is_finite() or cantidad <= 0:
+            continue
+        mid = int(it.get("material_id") or 0) or None
+        if mid and mid not in nombres:
+            conn.rollback()
+            conn.close()
+            raise HTTPException(status_code=400, detail="Uno de los materiales escogidos ya no está en el inventario: recargue y vuelva a intentar")
+        texto = re.sub(r"\s+", " ", it.get("texto") or "").strip()[:200]
+        if not mid and not texto:
+            continue
+        c.execute("""INSERT INTO compras_solicitudes (material_id, descripcion, cantidad, motivo, prioridad, nota, solicitado_por)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                  (mid, None if mid else texto, cantidad, (it.get("motivo") or "").strip()[:150] or None, prioridad,
+                   (it.get("nota") or "").strip()[:300] or None, por))
+        creadas += 1
+        if mid and it.get("manual"):
+            for t in it.get("textos") or [texto]:
+                t = re.sub(r"\s+", " ", str(t)).strip()[:200]
+                if t and limpiar(t) != limpiar(nombres[mid]):
+                    c.execute("INSERT INTO inv_alias (material_id, texto, origen) VALUES (%s,%s,'solicitud') ON CONFLICT DO NOTHING", (mid, t))
+                    alias += c.rowcount
+    # Enlaces que hizo a mano en piezas que al final no pidió (había en bodega): también se aprenden
+    for a in d.get("alias") or []:
+        mid = int(a.get("material_id") or 0)
+        if mid in nombres:
+            for t in a.get("textos") or []:
+                t = re.sub(r"\s+", " ", str(t)).strip()[:200]
+                if t and limpiar(t) != limpiar(nombres[mid]):
+                    c.execute("INSERT INTO inv_alias (material_id, texto, origen) VALUES (%s,%s,'solicitud') ON CONFLICT DO NOTHING", (mid, t))
+                    alias += c.rowcount
+    conn.commit()
+    if creadas:
+        avisar_roles(c, ["compras"], f"🛒 *{usuario}* subió {creadas} solicitudes de compra desde Excel ({por}).\n{URL_APP}/compras/solicitudes",
+                     excepto=usuario)
+    conn.close()
+    return {"ok": True, "creadas": creadas, "alias": alias}
+
+
 # ===================== Proveedores desde Excel =====================
 
 COLUMNAS_PROVEEDOR = {
