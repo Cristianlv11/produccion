@@ -35,7 +35,7 @@
 
   <div class="tabla">
     {% for l in oc.lineas %}
-    <div class="fila linea" data-id="{{ l.id }}" style="grid-template-columns: 1fr auto auto {{ 'auto' if borrador and puede_aprobar else '' }}">
+    <div class="fila linea" data-id="{{ l.id }}" style="grid-template-columns: 1fr auto auto {{ 'auto' if (borrador and puede_aprobar) or (oc.estado in ('aprobada', 'parcial') and puede_aprobar) else '' }}">
       <span><b>{{ l.nombre }}</b><small>{% if l.material_id %}{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}{% else %}No es del inventario{% endif %}{% if not borrador %} · llegó {{ fmt(l.recibido) }} de {{ fmt(l.cantidad) }}{% endif %}</small></span>
       {% if borrador and puede_aprobar %}
       <label style="text-align:right"><small>Cantidad</small><input class="num cant" inputmode="decimal" value="{{ fmt(l.cantidad)|replace('.', '') }}"></label>
@@ -44,6 +44,7 @@
       {% else %}
       <span style="text-align:right"><b>{{ fmt(l.cantidad) }}</b> <small style="display:inline">{{ l.unidad }}</small></span>
       <span style="text-align:right">{{ pesos(l.precio) if l.precio is not none else '—' }}<small>{{ pesos(l.subtotal) if l.subtotal is not none else '' }}</small></span>
+      {% if oc.estado in ('aprobada', 'parcial') and puede_aprobar %}{% if l.pendiente > 0 %}<button class="inv-btn suave btnNoLlega" data-nombre="{{ l.nombre }}" data-llego="{{ fmt(l.recibido) if l.recibido else '' }}" title="El proveedor no lo va a traer: vuelve a «Pendiente por pedir»" style="min-height:40px">✕ No llega</button>{% else %}<span></span>{% endif %}{% endif %}
       {% endif %}
     </div>
     {% endfor %}
@@ -62,8 +63,11 @@
     <button class="inv-btn suave" id="btnGuardar">💾 Guardar cambios</button>
     <button class="inv-btn primario" id="btnAprobar">✔ Aprobar orden</button>
   </div>
-  {% elif oc.estado == 'aprobada' and puede_aprobar %}
-  <div class="barra-acc" style="justify-content:flex-end"><button class="inv-btn suave" id="btnAnular" style="color:#b91c1c">Anular</button></div>
+  {% elif oc.estado in ('aprobada', 'parcial') and puede_aprobar %}
+  <div class="barra-acc" style="justify-content:flex-end">
+    <a class="inv-btn suave" href="/compras/solicitudes?agregar={{ oc.id }}">＋ Agregar de lo pendiente por pedir</a>
+    {% if oc.estado == 'aprobada' %}<button class="inv-btn suave" id="btnAnular" style="color:#b91c1c">Anular</button>{% endif %}
+  </div>
   {% endif %}
   <div class="error" id="error" style="text-align:right"></div>
 
@@ -119,6 +123,14 @@
   };
   document.querySelectorAll('.btnQuitar').forEach(b => b.onclick = async () => {
     const r = await invPost('/compras/ordenes/{{ oc.id }}/linea/' + b.closest('.linea').dataset.id + '/borrar', {});
+    if (r.ok) location.reload(); else err(r.error);
+  });
+  document.querySelectorAll('.btnNoLlega').forEach(b => b.onclick = async () => {
+    const llego = b.dataset.llego;
+    if (!confirm('«' + b.dataset.nombre + '» no va a llegar de este proveedor.\n\n' +
+                 (llego ? 'Ya llegaron ' + llego + ': la orden queda con eso y lo que falta vuelve a «Pendiente por pedir».'
+                        : 'Sale de la orden y vuelve a «Pendiente por pedir» para pedírselo a otro.') + '\n\n¿Seguir?')) return;
+    const r = await invPost('/compras/ordenes/{{ oc.id }}/linea/' + b.closest('.linea').dataset.id + '/no_llega', {});
     if (r.ok) location.reload(); else err(r.error);
   });
   const ag = $('btnAgregar');

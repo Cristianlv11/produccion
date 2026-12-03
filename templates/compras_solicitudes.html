@@ -57,6 +57,17 @@
     <button class="inv-btn primario" id="btnOC">📄 Crear orden de compra con lo marcado</button>
     <span class="error" id="errorOC"></span>
   </div>
+  {% if ocs_abiertas %}
+  <div class="barra-acc" id="barraAgregar">
+    <span style="font-weight:700">o agregar lo marcado a una orden ya hecha:</span>
+    <select id="ocAgregar" class="inv-btn" style="min-width:240px">
+      <option value="">— Escoja la orden —</option>
+      {% for o in ocs_abiertas %}<option value="{{ o.id }}" {{ 'selected' if o.id == agregar else '' }}>OC {{ o.id }} · {{ o.proveedor }}{{ ' (borrador)' if o.estado == 'borrador' else '' }}</option>{% endfor %}
+    </select>
+    <button class="inv-btn suave" id="btnAgregarOC">➕ Agregar a esa orden</button>
+    <span class="error" id="errorAgregar"></span>
+  </div>
+  {% endif %}
   {% endif %}
   {% endif %}
 
@@ -198,6 +209,19 @@
     const r = await invPost('/compras/ordenes', { proveedor_id: $('proveedor').value, solicitudes: ids });
     if (r.ok) location.href = '/compras/ordenes/' + r.datos.id; else { $('errorOC').textContent = r.error; btnOC.disabled = false; }
   };
+
+  const btnAg = $('btnAgregarOC');
+  if (btnAg) btnAg.onclick = async () => {
+    const ids = [...document.querySelectorAll('.marca:checked')].map(x => x.value);
+    if (!ids.length) { $('errorAgregar').textContent = 'Marque lo que va a agregar a la orden'; return; }
+    const oc = $('ocAgregar').value;
+    if (!oc) { $('errorAgregar').textContent = 'Escoja la orden'; return; }
+    if (!confirm('Se agregan ' + ids.length + ' a la ' + $('ocAgregar').selectedOptions[0].textContent + '. ¿Seguir?')) return;
+    btnAg.disabled = true;
+    const r = await invPost('/compras/ordenes/' + oc + '/agregar', { solicitudes: ids });
+    if (r.ok) location.href = '/compras/ordenes/' + oc; else { $('errorAgregar').textContent = r.error; btnAg.disabled = false; }
+  };
+  {% if agregar %}const ba = $('barraAgregar'); if (ba) { ba.scrollIntoView({block: 'center'}); ba.style.outline = '3px solid #f59e0b'; ba.style.borderRadius = '12px'; }{% endif %}
 
   // ===== Lupita: filtra la lista mientras escribe; lo marcado se queda marcado aunque se oculte =====
   const buscar = $('solBuscar');

@@ -197,7 +197,7 @@ def _solicitudes(c, donde="TRUE", params=()):
 
 
 @router.get("/compras/solicitudes", response_class=HTMLResponse)
-def ver_solicitudes(request: Request, ver: str = "pedir"):
+def ver_solicitudes(request: Request, ver: str = "pedir", agregar: int = 0):
     _permitido(request)
     conn, c = _conn()
     todas = _solicitudes(c, "s.creado > NOW() - INTERVAL '120 days' OR s.estado = 'pendiente'")
@@ -220,7 +220,12 @@ def ver_solicitudes(request: Request, ver: str = "pedir"):
                           WHERE l.material_id = i.id AND o.estado IN ('borrador','aprobada','parcial') AND l.recibido < l.cantidad)
         ORDER BY i.nombre""")
     bajos = [{"id": r[0], "codigo": r[1], "nombre": r[2], "unidad": r[3], "stock": r[4], "minimo": r[5]} for r in c.fetchall()]
+    # Órdenes abiertas, para agregarles lo marcado (el proveedor trae más cosas)
+    c.execute("""SELECT o.id, o.estado, p.nombre FROM compras_oc o LEFT JOIN compras_proveedores p ON p.id = o.proveedor_id
+                 WHERE o.estado IN ('borrador','aprobada','parcial') ORDER BY o.id DESC""")
+    ocs_abiertas = [{"id": r[0], "estado": r[1], "proveedor": r[2] or "(sin proveedor)"} for r in c.fetchall()]
     contexto = {"solicitudes": solicitudes, "bajos": bajos if ver == "pedir" else [], "proveedores": _proveedores(c),
+                "ocs_abiertas": ocs_abiertas, "agregar": agregar,
                 "materiales": _materiales(c), "pestana": "solicitudes", "ver": ver, "cuenta": cuenta}
     conn.close()
     return _plantilla(request, "compras_solicitudes.html", contexto)
@@ -347,22 +352,133 @@ async def crear_oc(request: Request):
     c.execute("INSERT INTO compras_oc (proveedor_id, creado_por) VALUES (%s,%s) RETURNING id", (proveedor_id, request.session.get("username")))
     oc = c.fetchone()[0]
     if ids:
-        # Los materiales del inventario se suman; lo que es texto (herramientas, dotación) va cada uno en su línea
-        c.execute("""SELECT s.material_id, SUM(s.cantidad), MAX(i.precio), ARRAY_AGG(s.id) FROM compras_solicitudes s
-                     JOIN inv_materiales i ON i.id = s.material_id
-                     WHERE s.id = ANY(%s) AND s.estado = 'pendiente' GROUP BY s.material_id""", (ids,))
-        grupos = [(m, cant, precio, None, sids) for m, cant, precio, sids in c.fetchall()]
-        c.execute("""SELECT s.descripcion, s.cantidad, s.id FROM compras_solicitudes s
-                     WHERE s.id = ANY(%s) AND s.estado = 'pendiente' AND s.material_id IS NULL ORDER BY s.id""", (ids,))
-        grupos += [(None, cant, None, desc, [sid]) for desc, cant, sid in c.fetchall()]
-        for material_id, cantidad, precio, desc, sids in grupos:
-            c.execute("""INSERT INTO compras_oc_lineas (oc_id, material_id, descripcion, cantidad, precio)
-                         VALUES (%s,%s,%s,%s,%s) RETURNING id""", (oc, material_id, desc, cantidad, precio))
-            c.execute("UPDATE compras_solicitudes SET estado = 'en_oc', oc_id = %s, oc_linea_id = %s WHERE id = ANY(%s)",
-                      (oc, c.fetchone()[0], sids))
+        _agregar_solicitudes(c, oc, ids)
     conn.commit()
     conn.close()
     return {"ok": True, "id": oc}
+
+
+def _agregar_solicitudes(c, oc, ids):
+    """Pasa solicitudes pendientes a la OC. Los materiales del inventario se suman (y si la OC ya lo tiene, se suma a
+    esa línea); lo que es texto (herramientas, dotación) va cada uno en su línea. Devuelve los nombres agregados."""
+    c.execute("""SELECT s.material_id, SUM(s.cantidad), MAX(i.precio), ARRAY_AGG(s.id), MAX(i.nombre) FROM compras_solicitudes s
+                 JOIN inv_materiales i ON i.id = s.material_id
+                 WHERE s.id = ANY(%s) AND s.estado = 'pendiente' GROUP BY s.material_id""", (ids,))
+    grupos = [(m, cant, precio, None, sids, nom) for m, cant, precio, sids, nom in c.fetchall()]
+    c.execute("""SELECT s.descripcion, s.cantidad, s.id FROM compras_solicitudes s
+                 WHERE s.id = ANY(%s) AND s.estado = 'pendiente' AND s.material_id IS NULL ORDER BY s.id""", (ids,))
+    grupos += [(None, cant, None, desc, [sid], desc) for desc, cant, sid in c.fetchall()]
+    nombres = []
+    for material_id, cantidad, precio, desc, sids, nombre in grupos:
+        linea = None
+        if material_id:
+            c.execute("SELECT id FROM compras_oc_lineas WHERE oc_id = %s AND material_id = %s ORDER BY id LIMIT 1", (oc, material_id))
+            f = c.fetchone()
+            if f:
+                linea = f[0]
+                c.execute("UPDATE compras_oc_lineas SET cantidad = cantidad + %s WHERE id = %s", (cantidad, linea))
+        if not linea:
+            c.execute("""INSERT INTO compras_oc_lineas (oc_id, material_id, descripcion, cantidad, precio)
+                         VALUES (%s,%s,%s,%s,%s) RETURNING id""", (oc, material_id, desc, cantidad, precio))
+            linea = c.fetchone()[0]
+        c.execute("UPDATE compras_solicitudes SET estado = 'en_oc', oc_id = %s, oc_linea_id = %s WHERE id = ANY(%s)",
+                  (oc, linea, sids))
+        nombres.append(f"{fmt(cantidad)} {nombre}")
+    return nombres
+
+
+def _estado_tras_cambio(c, oc_id):
+    """Después de quitar o agregar en una OC aprobada: sin nada → anulada; todo llegó → recibida; si no, como iba."""
+    c.execute("""SELECT COUNT(*), COUNT(*) FILTER (WHERE recibido < cantidad) FROM compras_oc_lineas WHERE oc_id = %s""", (oc_id,))
+    lineas, faltan = c.fetchone()
+    c.execute("SELECT COUNT(*) FROM compras_recepciones WHERE oc_id = %s", (oc_id,))
+    llegadas = c.fetchone()[0]
+    if not lineas:
+        estado = "anulada"
+    elif not faltan and llegadas:
+        estado = "recibida"
+    else:
+        estado = "parcial" if llegadas else "aprobada"
+    c.execute("UPDATE compras_oc SET estado = %s WHERE id = %s", (estado, oc_id))
+    return estado
+
+
+@router.post("/compras/ordenes/{oc_id}/agregar")
+async def agregar_a_oc(request: Request, oc_id: int):
+    """Agrega solicitudes pendientes a una OC que ya existe (borrador o aprobada): el proveedor trae más cosas."""
+    _permitido(request, aprobar=True)
+    d = await request.json()
+    ids = [int(x) for x in d.get("solicitudes") or []]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Marque lo que va a agregar a la orden")
+    conn, c = _conn()
+    c.execute("SELECT estado FROM compras_oc WHERE id = %s FOR UPDATE", (oc_id,))
+    f = c.fetchone()
+    if not f or f[0] not in ("borrador", "aprobada", "parcial"):
+        conn.close()
+        raise HTTPException(status_code=400, detail="Esa orden ya está cerrada (recibida o anulada): haga una nueva")
+    nombres = _agregar_solicitudes(c, oc_id, ids)
+    if not nombres:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Lo marcado ya no está pendiente por pedir: recargue la página")
+    if f[0] != "borrador":
+        _estado_tras_cambio(c, oc_id)
+    conn.commit()
+    if f[0] != "borrador":
+        oc = _oc(c, oc_id)
+        avisar_roles(c, ["inventario"], f"📄 *Orden de compra {oc_id}* ({oc['proveedor']['nombre']}): se agregó "
+                     + ", ".join(nombres[:5]) + ("…" if len(nombres) > 5 else "") + f"\n{URL_APP}/compras/ordenes/{oc_id}",
+                     excepto=request.session.get("username"))
+    conn.close()
+    return {"ok": True, "id": oc_id}
+
+
+@router.post("/compras/ordenes/{oc_id}/linea/{lid}/no_llega")
+def linea_no_llega(request: Request, oc_id: int, lid: int):
+    """En una OC aprobada, un material que el proveedor no va a traer: lo que falta vuelve a «Pendiente por pedir».
+    Si ya llegó una parte, la línea queda con lo que llegó."""
+    _permitido(request, aprobar=True)
+    conn, c = _conn()
+    c.execute("SELECT estado FROM compras_oc WHERE id = %s FOR UPDATE", (oc_id,))
+    f = c.fetchone()
+    if not f or f[0] not in ("aprobada", "parcial"):
+        conn.close()
+        raise HTTPException(status_code=400, detail="Esta orden no está esperando material")
+    c.execute("""SELECT l.cantidad, l.recibido, COALESCE(i.nombre, l.descripcion) FROM compras_oc_lineas l
+                 LEFT JOIN inv_materiales i ON i.id = l.material_id WHERE l.id = %s AND l.oc_id = %s""", (lid, oc_id))
+    l = c.fetchone()
+    if not l:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Ese material no es de esta orden")
+    cantidad, recibido, nombre = l
+    falta = cantidad - recibido
+    if falta <= 0:
+        conn.close()
+        raise HTTPException(status_code=400, detail="De ese material ya llegó todo")
+    if not recibido:
+        # No llegó nada: la línea sale y sus solicitudes vuelven a pendiente, tal como estaban
+        c.execute("UPDATE compras_solicitudes SET estado = 'pendiente', oc_id = NULL, oc_linea_id = NULL WHERE oc_linea_id = %s", (lid,))
+        c.execute("DELETE FROM compras_oc_lineas WHERE id = %s", (lid,))
+    else:
+        # Llegó una parte: la línea queda con lo que llegó y lo que falta se vuelve a pedir
+        c.execute("UPDATE compras_oc_lineas SET cantidad = recibido WHERE id = %s", (lid,))
+        c.execute("""INSERT INTO compras_solicitudes (material_id, descripcion, cantidad, motivo, solicitado_por, prioridad, nota, estado)
+                     SELECT material_id, descripcion, %s, motivo, solicitado_por, prioridad,
+                            CONCAT_WS(' · ', NULLIF(TRIM(nota), ''), 'Faltó en la OC ' || %s), 'pendiente'
+                     FROM compras_solicitudes WHERE oc_linea_id = %s ORDER BY id LIMIT 1""", (falta, str(oc_id), lid))
+        if not c.rowcount:
+            c.execute("""INSERT INTO compras_solicitudes (material_id, descripcion, cantidad, solicitado_por, nota, estado)
+                         SELECT material_id, descripcion, %s, %s, %s, 'pendiente' FROM compras_oc_lineas WHERE id = %s""",
+                      (falta, request.session.get("username"), f"Faltó en la OC {oc_id}", lid))
+    estado = _estado_tras_cambio(c, oc_id)
+    conn.commit()
+    c.execute("SELECT p.nombre FROM compras_oc o LEFT JOIN compras_proveedores p ON p.id = o.proveedor_id WHERE o.id = %s", (oc_id,))
+    proveedor = (c.fetchone() or ["?"])[0]
+    avisar_roles(c, ["inventario"], f"📄 *Orden de compra {oc_id}* ({proveedor}): {nombre} ya no llega"
+                 + (" (la orden quedó anulada)" if estado == "anulada" else "") + f"\n{URL_APP}/compras/ordenes/{oc_id}",
+                 excepto=request.session.get("username"))
+    conn.close()
+    return {"ok": True, "estado": estado}
 
 
 def _oc(c, oc_id):
