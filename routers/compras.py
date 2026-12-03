@@ -387,6 +387,39 @@ def _agregar_solicitudes(c, oc, ids):
     return nombres
 
 
+def _devolver_faltante(c, oc_id):
+    """Si en la OC se pidió menos de lo solicitado (el proveedor solo tiene una parte), lo que falta vuelve a
+    «Pendiente por pedir»: la(s) solicitud(es) quedan con lo que cubre la orden y el resto sale como solicitud nueva.
+    Devuelve [(nombre, faltante)]."""
+    c.execute("""SELECT l.id, l.cantidad, SUM(s.cantidad), COALESCE(MAX(i.nombre), MAX(l.descripcion)) FROM compras_oc_lineas l
+                 JOIN compras_solicitudes s ON s.oc_linea_id = l.id LEFT JOIN inv_materiales i ON i.id = l.material_id
+                 WHERE l.oc_id = %s GROUP BY l.id, l.cantidad HAVING l.cantidad < SUM(s.cantidad)""", (oc_id,))
+    devueltos = []
+    for lid, cantidad, solicitado, nombre in c.fetchall():
+        falta = solicitado - cantidad
+        devueltos.append((nombre, falta))
+        # Se descuenta de las últimas solicitudes hacia atrás
+        c.execute("SELECT id, cantidad FROM compras_solicitudes WHERE oc_linea_id = %s ORDER BY id DESC", (lid,))
+        for sid, scant in c.fetchall():
+            if falta <= 0:
+                break
+            parte = min(falta, scant)
+            if parte == scant:
+                # Toda esa solicitud queda sin cubrir: vuelve entera a pendiente
+                c.execute("""UPDATE compras_solicitudes SET estado = 'pendiente', oc_id = NULL, oc_linea_id = NULL,
+                             nota = CONCAT_WS(' · ', NULLIF(TRIM(nota), ''), 'No alcanzó en la OC ' || %s) WHERE id = %s""",
+                          (str(oc_id), sid))
+            else:
+                c.execute("UPDATE compras_solicitudes SET cantidad = cantidad - %s WHERE id = %s", (parte, sid))
+                c.execute("""INSERT INTO compras_solicitudes (material_id, descripcion, cantidad, motivo, pedido_id, solicitado_por,
+                                 prioridad, nota, estado, creado)
+                             SELECT material_id, descripcion, %s, motivo, pedido_id, solicitado_por, prioridad,
+                                    CONCAT_WS(' · ', NULLIF(TRIM(nota), ''), 'Faltó en la OC ' || %s), 'pendiente', creado
+                             FROM compras_solicitudes WHERE id = %s""", (parte, str(oc_id), sid))
+            falta -= parte
+    return devueltos
+
+
 def _estado_tras_cambio(c, oc_id):
     """Después de quitar o agregar en una OC aprobada: sin nada → anulada; todo llegó → recibida; si no, como iba."""
     c.execute("""SELECT COUNT(*), COUNT(*) FILTER (WHERE recibido < cantidad) FROM compras_oc_lineas WHERE oc_id = %s""", (oc_id,))
@@ -626,12 +659,13 @@ def aprobar_oc(request: Request, oc_id: int):
         raise HTTPException(status_code=400, detail="Escoja el proveedor")
     c.execute("UPDATE compras_oc SET estado = 'aprobada', aprobado_por = %s, aprobado = NOW() WHERE id = %s",
               (request.session.get("username"), oc_id))
+    devueltos = _devolver_faltante(c, oc_id)
     conn.commit()
     llega = f", llega más o menos el {oc['entrega'].strftime('%d/%m')}" if oc["entrega"] else ""
     avisar_roles(c, ["inventario"], f"📄 *Orden de compra {oc_id}* aprobada a {oc['proveedor']['nombre']} "
                  f"({len(oc['lineas'])} materiales{llega}). Cuando llegue, regístrela aquí:\n{URL_APP}/compras/ordenes/{oc_id}")
     conn.close()
-    return {"ok": True}
+    return {"ok": True, "devueltos": [f"{fmt(f)} {n}" for n, f in devueltos]}
 
 
 @router.post("/compras/ordenes/{oc_id}/anular")

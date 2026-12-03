@@ -114,7 +114,11 @@
   if (ap) ap.onclick = async () => {
     if (!confirm('¿Aprobar la orden de compra? Después no se puede cambiar.')) return;
     let r = await guardar(); if (!r.ok) return err(r.error);
-    r = await invPost('/compras/ordenes/{{ oc.id }}/aprobar', {}); if (r.ok) location.reload(); else err(r.error);
+    r = await invPost('/compras/ordenes/{{ oc.id }}/aprobar', {});
+    if (!r.ok) return err(r.error);
+    const dev = (r.datos && r.datos.devueltos) || [];
+    if (dev.length) alert('Lo que no alcanzó en esta orden volvió a «Pendiente por pedir»:' + dev.map(x => '\n• ' + x).join(''));
+    location.reload();
   };
   const an = $('btnAnular');
   if (an) an.onclick = async () => {
