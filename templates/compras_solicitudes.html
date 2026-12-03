@@ -44,8 +44,7 @@
         {% if s.nota %}<small>📝 {{ s.nota }}</small>{% endif %}</span>
       <b style="font-size:1.25rem; text-align:right">{{ fmt(s.cantidad) }}{% if s.estado == 'llegar' and s.recibido %}<small>llegaron {{ fmt(s.recibido) }}</small>{% endif %}</b>
       {% if ver == 'pedir' and s.estado == 'pedir' %}<span style="display:flex; gap:6px; align-items:center">
-        {% if not s.material_id %}<button type="button" class="inv-btn suave btnVincular" data-id="{{ s.id }}" data-texto="{{ s.nombre }}" title="Si es un material del inventario, únalo para que al llegar se sume a la bodega" style="min-height:40px">🔗 Es del inventario</button>{% endif %}
-        <button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button></span>{% endif %}
+        {% if not s.material_id %}<button type="button" class="inv-btn suave btnVincular" data-id="{{ s.id }}" data-texto="{{ s.nombre }}" title="Si es un material del inventario, únalo para que al llegar se sume a la bodega" style="min-height:40px">🔗 Es del inventario</button>{% endif %}        <button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button></span>{% endif %}
     </label>
     {% endfor %}
   </div>
@@ -109,9 +108,10 @@
 </dialog>
 <dialog class="inv-dialog" id="dlgVinc">
   <form method="dialog" onsubmit="return false">
-  <h2>🔗 Es del inventario</h2>
-  <p class="sub">Escrito: <b id="vTexto"></b></p>
-  <label>Escoja el material del inventario
+  <h2 id="vTitulo">🔗 Es del inventario</h2>
+  <p class="sub"><span id="vEtiqueta">Escrito:</span> <b id="vTexto"></b></p>
+  <p class="sub" id="vAyuda" hidden>Escoja la referencia que sí se consigue. Queda anotado lo que pidieron y se le avisa a quien lo pidió y a don Carlos.</p>
+  <label id="vLabelMat">Escoja el material del inventario
     <input id="vMat" list="dlMat" autocomplete="off" placeholder="Escriba y escoja de la lista"></label>
   <div class="botones" style="justify-content:flex-end"><button type="button" class="inv-btn primario" id="vUnir">Unir a ese material</button></div>
   <hr style="border:0; border-top:1px solid var(--inv-borde); margin:0; width:100%">
@@ -234,25 +234,32 @@
   };
 
   // ===== Solicitud escrita a mano que sí es del inventario: unirla a un material o crearlo =====
-  let vincId = null;
-  document.querySelectorAll('.btnVincular').forEach(b => b.onclick = ev => {
-    ev.preventDefault(); ev.stopPropagation();
-    vincId = b.dataset.id;
+  // El mismo diálogo sirve para «No se consigue: cambiar por otra referencia»
+  let vincId = null, vCambio = false;
+  const abrirVinc = (b, cambio) => {
+    vincId = b.dataset.id; vCambio = cambio;
+    $('vTitulo').textContent = cambio ? '🔁 Cambiar por otra referencia' : '🔗 Es del inventario';
+    $('vEtiqueta').textContent = cambio ? 'Pidieron:' : 'Escrito:';
+    $('vAyuda').hidden = !cambio;
+    $('vLabelMat').firstChild.textContent = cambio ? 'La que sí se consigue (del inventario)' : 'Escoja el material del inventario';
+    $('vUnir').textContent = cambio ? 'Cambiar por esa' : 'Unir a ese material';
     $('vTexto').textContent = b.dataset.texto;
     $('vMat').value = ''; $('vNombre').value = b.dataset.texto; $('vError').textContent = '';
     $('dlgVinc').showModal(); $('vMat').focus();
-  });
+  };
+  document.querySelectorAll('.btnVincular').forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); abrirVinc(b, false); });
+  document.querySelectorAll('.btnCambiar').forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); abrirVinc(b, true); });
   const vOpcion = () => [...document.querySelectorAll('#dlMat option')].find(o => o.value === $('vMat').value);
   $('vUnir').onclick = async () => {
     const o = vOpcion();
     if (!o) { $('vError').textContent = 'Escoja el material de la lista (escriba y toque la opción)'; return; }
-    const r = await invPost('/compras/solicitudes/' + vincId + '/vincular', { material_id: o.dataset.id });
+    const r = await invPost('/compras/solicitudes/' + vincId + '/vincular', { material_id: o.dataset.id, cambio: vCambio });
     if (r.ok) location.reload(); else $('vError').textContent = r.error;
   };
   $('vCrear').onclick = async () => {
     if (!$('vNombre').value.trim()) { $('vError').textContent = 'Escriba el nombre del material'; return; }
     if (!confirm('Se crea «' + $('vNombre').value.trim() + '» en el inventario con 0 en bodega. A don Carlos le llega un aviso. ¿Seguir?')) return;
-    const r = await invPost('/compras/solicitudes/' + vincId + '/vincular', { nombre: $('vNombre').value, categoria: $('vCategoria').value, unidad: $('vUnidad').value });
+    const r = await invPost('/compras/solicitudes/' + vincId + '/vincular', { nombre: $('vNombre').value, categoria: $('vCategoria').value, unidad: $('vUnidad').value, cambio: vCambio });
     if (r.ok) location.reload(); else $('vError').textContent = r.error;
   };
 

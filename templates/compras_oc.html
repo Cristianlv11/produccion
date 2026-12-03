@@ -36,15 +36,17 @@
   <div class="tabla">
     {% for l in oc.lineas %}
     <div class="fila linea" data-id="{{ l.id }}" style="grid-template-columns: 1fr auto auto {{ 'auto' if (borrador and puede_aprobar) or (oc.estado in ('aprobada', 'parcial') and puede_aprobar) else '' }}">
-      <span><b>{{ l.nombre }}</b><small>{% if l.material_id %}{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}{% else %}No es del inventario{% endif %}{% if not borrador %} · llegó {{ fmt(l.recibido) }} de {{ fmt(l.cantidad) }}{% endif %}</small></span>
+      <span><b>{{ l.nombre }}</b><small>{% if l.material_id %}{{ l.codigo }} · hay {{ fmt(l.stock) }} {{ l.unidad }}{% else %}No es del inventario{% endif %}{% if not borrador %} · llegó {{ fmt(l.recibido) }} de {{ fmt(l.cantidad) }}{% endif %}</small>
+        {% if l.nota %}<small class="nota-cambio">🔁 {{ l.nota }}</small>{% endif %}</span>
+      {% set btnCambio %}{% if puede_aprobar and not l.recibido %}<button class="inv-btn suave btnCambiar" data-nombre="{{ l.nombre }}" title="No había esa referencia: cambiarla por la que se consiguió (queda anotado en la orden)" style="min-height:40px">🔁 Cambiar</button>{% endif %}{% endset %}
       {% if borrador and puede_aprobar %}
       <label style="text-align:right"><small>Cantidad</small><input class="num cant" inputmode="decimal" value="{{ fmt(l.cantidad)|replace('.', '') }}"></label>
       <label style="text-align:right"><small>Precio und</small><input class="num precio" inputmode="decimal" value="{{ fmt(l.precio)|replace('.', '') if l.precio is not none else '' }}" style="width:120px"></label>
-      <button class="inv-btn suave btnQuitar" aria-label="Quitar" style="min-height:40px">🗑️</button>
+      <span style="display:flex; gap:6px">{{ btnCambio }}<button class="inv-btn suave btnQuitar" aria-label="Quitar" style="min-height:40px">🗑️</button></span>
       {% else %}
       <span style="text-align:right"><b>{{ fmt(l.cantidad) }}</b> <small style="display:inline">{{ l.unidad }}</small></span>
       <span style="text-align:right">{{ pesos(l.precio) if l.precio is not none else '—' }}<small>{{ pesos(l.subtotal) if l.subtotal is not none else '' }}</small></span>
-      {% if oc.estado in ('aprobada', 'parcial') and puede_aprobar %}{% if l.pendiente > 0 %}<button class="inv-btn suave btnNoLlega" data-nombre="{{ l.nombre }}" data-llego="{{ fmt(l.recibido) if l.recibido else '' }}" title="El proveedor no lo va a traer: vuelve a «Pendiente por pedir»" style="min-height:40px">✕ No llega</button>{% else %}<span></span>{% endif %}{% endif %}
+      {% if oc.estado in ('aprobada', 'parcial') and puede_aprobar %}<span style="display:flex; gap:6px; justify-content:flex-end">{{ btnCambio }}{% if l.pendiente > 0 %}<button class="inv-btn suave btnNoLlega" data-nombre="{{ l.nombre }}" data-llego="{{ fmt(l.recibido) if l.recibido else '' }}" title="El proveedor no lo va a traer: vuelve a «Pendiente por pedir»" style="min-height:40px">✕ No llega</button>{% endif %}</span>{% endif %}
       {% endif %}
     </div>
     {% endfor %}
@@ -89,6 +91,32 @@
   {% endfor %}
   {% endif %}
 </div>
+{% if puede_aprobar and oc.estado in ('borrador', 'aprobada', 'parcial') %}
+<dialog class="inv-dialog" id="dlgCambio">
+  <form method="dialog" onsubmit="return false">
+    <h2>🔁 No había: cambiar referencia</h2>
+    <p class="sub">Pidieron: <b id="cPidieron"></b></p>
+    <label>La que sí se consiguió (del inventario)
+      <input id="cMat" list="dlMatCambio" autocomplete="off" placeholder="Escriba y escoja de la lista"></label>
+    <datalist id="dlMatCambio">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}">{% endfor %}</datalist>
+    <div class="botones" style="justify-content:flex-end"><button type="button" class="inv-btn primario" id="cUsar">Cambiar por esa</button></div>
+    <hr style="border:0; border-top:1px solid var(--inv-borde); margin:0; width:100%">
+    <p style="margin:0; font-weight:700">¿No está en el inventario? Créela (queda con 0 en bodega):</p>
+    <label>Nombre<input id="cNombre" autocomplete="off" placeholder="Ej.: TORNILLO HEXAGONAL 1/2&quot; x 1 1/2&quot; GALVANIZADO"></label>
+    <div style="display:grid; grid-template-columns: 1fr 110px; gap:10px">
+      <label>Categoría<select id="cCategoria"><option value="">(la escoge el sistema)</option>{% for k in categorias %}<option>{{ k }}</option>{% endfor %}</select></label>
+      <label>Unidad<input id="cUnidad" value="und"></label>
+    </div>
+    <p class="sub" style="margin:0">En la orden queda anotado lo que pidieron, y se le avisa a quien lo pidió y a don Carlos.</p>
+    <div class="error" id="cError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="button" class="inv-btn suave" id="cCrear">＋ Crear y cambiar</button>
+    </div>
+  </form>
+</dialog>
+<style>.nota-cambio { display:block; color:#92400e; font-weight:700; }</style>
+{% endif %}
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -137,6 +165,29 @@
     const r = await invPost('/compras/ordenes/{{ oc.id }}/linea/' + b.closest('.linea').dataset.id + '/no_llega', {});
     if (r.ok) location.reload(); else err(r.error);
   });
+  // ===== No había esa referencia: cambiarla por la que se consiguió =====
+  let cambioLinea = null;
+  document.querySelectorAll('.btnCambiar').forEach(b => b.onclick = () => {
+    cambioLinea = b.closest('.linea').dataset.id;
+    $('cPidieron').textContent = b.dataset.nombre;
+    $('cMat').value = ''; $('cNombre').value = ''; $('cError').textContent = '';
+    $('dlgCambio').showModal(); $('cMat').focus();
+  });
+  async function cambiar(datos) {
+    if ($('btnGuardar')) { const g = await guardar(); if (!g.ok) return $('cError').textContent = g.error; }
+    const r = await invPost('/compras/ordenes/{{ oc.id }}/linea/' + cambioLinea + '/cambiar', datos);
+    if (r.ok) location.reload(); else $('cError').textContent = r.error;
+  }
+  if ($('cUsar')) $('cUsar').onclick = () => {
+    const o = [...document.querySelectorAll('#dlMatCambio option')].find(x => x.value === $('cMat').value);
+    if (!o) return $('cError').textContent = 'Escoja la referencia de la lista (escriba y toque la opción)';
+    cambiar({ material_id: o.dataset.id });
+  };
+  if ($('cCrear')) $('cCrear').onclick = () => {
+    if (!$('cNombre').value.trim()) return $('cError').textContent = 'Escriba el nombre de la referencia que se consiguió';
+    if (!confirm('Se crea «' + $('cNombre').value.trim() + '» en el inventario con 0 en bodega. ¿Seguir?')) return;
+    cambiar({ nombre: $('cNombre').value, categoria: $('cCategoria').value, unidad: $('cUnidad').value });
+  };
   const ag = $('btnAgregar');
   if (ag) ag.onclick = async () => {
     const o = [...document.querySelectorAll('#dlMat option')].find(x => x.value === $('nuevoMat').value);

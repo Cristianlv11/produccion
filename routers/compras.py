@@ -91,6 +91,8 @@ def asegurar_schema_compras(cursor):
     cursor.execute("ALTER TABLE compras_solicitudes ADD COLUMN IF NOT EXISTS prioridad TEXT")
     cursor.execute("ALTER TABLE compras_solicitudes ADD COLUMN IF NOT EXISTS nota TEXT")
     cursor.execute("ALTER TABLE compras_solicitudes ADD COLUMN IF NOT EXISTS oc_linea_id INTEGER REFERENCES compras_oc_lineas(id) ON DELETE SET NULL")
+    # Nota de la línea de la OC: «Pidieron X, no había: se cambió por esta» (sale también en la impresa)
+    cursor.execute("ALTER TABLE compras_oc_lineas ADD COLUMN IF NOT EXISTS nota TEXT")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS compras_recepciones(
             id SERIAL PRIMARY KEY,
@@ -276,59 +278,132 @@ def descartar_solicitud(request: Request, sid: int):
     return {"ok": True}
 
 
-@router.post("/compras/solicitudes/{sid}/vincular")
-async def vincular_solicitud(request: Request, sid: int):
-    """Una solicitud escrita a mano que sí es del inventario: se une a un material que ya existe o se crea el
-    material (con 0 en bodega), para que al llegar se sume al inventario. El texto queda como alias."""
-    _permitido(request)
-    d = await request.json()
-    usuario = request.session.get("username")
-    conn, c = _conn()
-    c.execute("SELECT descripcion FROM compras_solicitudes WHERE id = %s AND estado = 'pendiente' AND material_id IS NULL FOR UPDATE", (sid,))
-    f = c.fetchone()
-    if not f:
-        conn.close()
-        raise HTTPException(status_code=400, detail="Esa solicitud ya no está pendiente por pedir: recargue la página")
-    texto = f[0] or ""
-    creado = None
+def _material_escogido(c, d, usuario):
+    """El material que escogieron en el diálogo (de la lista) o el que escribieron para crearlo con 0 en bodega.
+    Devuelve (material_id, nombre, codigo_si_se_creó). Lanza 400 si no hay nada."""
     material_id = int(d.get("material_id") or 0) or None
     if material_id:
         c.execute("SELECT nombre FROM inv_materiales WHERE id = %s AND COALESCE(activo, TRUE)", (material_id,))
         m = c.fetchone()
         if not m:
-            conn.close()
             raise HTTPException(status_code=400, detail="Escoja el material de la lista")
-        nombre = m[0]
-    else:
-        nombre = re.sub(r"\s+", " ", (d.get("nombre") or "")).strip()[:200]
-        if not nombre:
-            conn.close()
-            raise HTTPException(status_code=400, detail="Escoja el material de la lista o escriba el nombre para crearlo")
-        c.execute("SELECT id, nombre FROM inv_materiales WHERE UPPER(nombre) = UPPER(%s) AND COALESCE(activo, TRUE)", (nombre,))
-        ya = c.fetchone()
-        if ya:
-            material_id, nombre = ya
-        else:
-            categoria = d.get("categoria") if d.get("categoria") in CATEGORIAS else categoria_de(nombre)
-            unidad = (d.get("unidad") or "und").strip()[:20] or "und"
-            c.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM inv_materiales")
-            codigo = f"INV-{c.fetchone()[0]:04d}"
-            c.execute("""INSERT INTO inv_materiales (codigo, nombre, categoria, unidad, stock, nota)
-                         VALUES (%s,%s,%s,%s,0,%s) RETURNING id""",
-                      (codigo, nombre, categoria, unidad, f"Creado desde compras por {usuario}"))
-            material_id = c.fetchone()[0]
-            creado = codigo
-    c.execute("UPDATE compras_solicitudes SET material_id = %s, descripcion = NULL WHERE id = %s", (material_id, sid))
-    if texto and texto.strip().upper() != nombre.strip().upper():
-        c.execute("INSERT INTO inv_alias (material_id, texto, origen) VALUES (%s,%s,'solicitud') ON CONFLICT DO NOTHING",
-                  (material_id, texto))
-    conn.commit()
+        return material_id, m[0], None
+    nombre = re.sub(r"\s+", " ", (d.get("nombre") or "")).strip()[:200]
+    if not nombre:
+        raise HTTPException(status_code=400, detail="Escoja el material de la lista o escriba el nombre para crearlo")
+    c.execute("SELECT id, nombre FROM inv_materiales WHERE UPPER(nombre) = UPPER(%s) AND COALESCE(activo, TRUE)", (nombre,))
+    ya = c.fetchone()
+    if ya:
+        return ya[0], ya[1], None
+    categoria = d.get("categoria") if d.get("categoria") in CATEGORIAS else categoria_de(nombre)
+    unidad = (d.get("unidad") or "und").strip()[:20] or "und"
+    c.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM inv_materiales")
+    codigo = f"INV-{c.fetchone()[0]:04d}"
+    c.execute("""INSERT INTO inv_materiales (codigo, nombre, categoria, unidad, stock, nota)
+                 VALUES (%s,%s,%s,%s,0,%s) RETURNING id""",
+              (codigo, nombre, categoria, unidad, f"Creado desde compras por {usuario}"))
+    return c.fetchone()[0], nombre, codigo
+
+
+def _avisar_creado(c, usuario, nombre, creado):
     if creado:
         avisar_roles(c, ["inventario"], f"📦 {usuario} creó *{nombre}* ({creado}) en el inventario, con 0 en bodega, para pedirlo. "
                      f"Revise que no esté ya con otro nombre (si sí, únalos en «Repetidos»).\n{URL_APP}/inventario",
                      excepto=usuario)
+
+
+@router.post("/compras/solicitudes/{sid}/vincular")
+async def vincular_solicitud(request: Request, sid: int):
+    """Dos usos, el mismo diálogo:
+    - Vincular: una solicitud escrita a mano que sí es del inventario se une a un material que ya existe o se crea
+      (con 0 en bodega), para que al llegar se sume al inventario. El texto queda como alias (es lo mismo).
+    - Cambiar referencia (cambio=True): lo pedido no se consigue y se compra otra referencia (pidieron tornillo
+      1/2 x 1 1/4 y hay 1/2 x 1 1/2). Queda nota de lo que pidieron y se avisa a quien lo pidió y a inventario.
+      No se guarda alias: no es lo mismo."""
+    _permitido(request)
+    d = await request.json()
+    usuario = request.session.get("username")
+    conn, c = _conn()
+    try:
+        c.execute("""SELECT s.material_id, COALESCE(i.nombre, s.descripcion), s.solicitado_por, s.cantidad FROM compras_solicitudes s
+                     LEFT JOIN inv_materiales i ON i.id = s.material_id
+                     WHERE s.id = %s AND s.estado = 'pendiente' FOR UPDATE OF s""", (sid,))
+        f = c.fetchone()
+        cambio = bool(d.get("cambio"))
+        if not f or (f[0] and not cambio):
+            raise HTTPException(status_code=400, detail="Esa solicitud ya no está pendiente por pedir: recargue la página")
+        material_antes, texto, solicitante, cantidad = f[0], f[1] or "", f[2], f[3]
+        material_id, nombre, creado = _material_escogido(c, d, usuario)
+        if cambio and material_id == material_antes:
+            raise HTTPException(status_code=400, detail="Es la misma referencia que pidieron: escoja la que sí se consigue")
+    except HTTPException:
+        conn.rollback()
+        conn.close()
+        raise
+    if cambio:
+        c.execute("""UPDATE compras_solicitudes SET material_id = %s, descripcion = NULL,
+                     nota = CONCAT_WS(' · ', NULLIF(TRIM(nota), ''), %s) WHERE id = %s""",
+                  (material_id, f"Pidieron «{texto}», no había: se cambió", sid))
+    else:
+        c.execute("UPDATE compras_solicitudes SET material_id = %s, descripcion = NULL WHERE id = %s", (material_id, sid))
+        if texto and texto.strip().upper() != nombre.strip().upper():
+            c.execute("INSERT INTO inv_alias (material_id, texto, origen) VALUES (%s,%s,'solicitud') ON CONFLICT DO NOTHING",
+                      (material_id, texto))
+    conn.commit()
+    if cambio:
+        avisar_roles(c, ["inventario"], f"🔁 {usuario} cambió una solicitud de compra porque no se consigue lo pedido:\n"
+                     f"Pidieron: {fmt(cantidad)} × {texto}\nSe va a comprar: {nombre}\n{URL_APP}/compras/solicitudes",
+                     excepto=usuario, usuarios=[solicitante] if solicitante else None)
+    _avisar_creado(c, usuario, nombre, creado)
     conn.close()
     return {"ok": True, "material_id": material_id, "creado": creado}
+
+
+@router.post("/compras/ordenes/{oc_id}/linea/{lid}/cambiar")
+async def cambiar_linea_oc(request: Request, oc_id: int, lid: int):
+    """En la OC: lo pedido no lo hay y se compra otra referencia. La línea queda con la que se consiguió y con la nota
+    «Pidieron X, no había: se cambió por esta» (sale en la OC impresa); las solicitudes de esa línea cambian igual y
+    se avisa a quien lo pidió y a inventario. Solo si de esa línea no ha llegado nada."""
+    _permitido(request, aprobar=True)
+    d = await request.json()
+    usuario = request.session.get("username")
+    conn, c = _conn()
+    try:
+        c.execute("SELECT estado FROM compras_oc WHERE id = %s FOR UPDATE", (oc_id,))
+        e = c.fetchone()
+        if not e or e[0] not in ("borrador", "aprobada", "parcial"):
+            raise HTTPException(status_code=400, detail="Esa orden ya está cerrada (recibida o anulada)")
+        c.execute("""SELECT l.material_id, COALESCE(i.nombre, l.descripcion), l.cantidad, l.recibido FROM compras_oc_lineas l
+                     LEFT JOIN inv_materiales i ON i.id = l.material_id WHERE l.id = %s AND l.oc_id = %s""", (lid, oc_id))
+        f = c.fetchone()
+        if not f:
+            raise HTTPException(status_code=404, detail="Ese material no es de esta orden")
+        material_antes, texto, cantidad, recibido = f[0], f[1] or "", f[2], f[3]
+        if recibido:
+            raise HTTPException(status_code=400, detail="De ese material ya llegó una parte: no se puede cambiar")
+        material_id, nombre, creado = _material_escogido(c, d, usuario)
+        if material_id == material_antes:
+            raise HTTPException(status_code=400, detail="Es la misma referencia que pidieron: escoja la que sí se consiguió")
+    except HTTPException:
+        conn.rollback()
+        conn.close()
+        raise
+    nota = f"Pidieron «{texto}», no había: se cambió por esta"
+    c.execute("""UPDATE compras_oc_lineas SET material_id = %s, descripcion = NULL,
+                 nota = CONCAT_WS(' · ', NULLIF(TRIM(nota), ''), %s) WHERE id = %s""", (material_id, nota, lid))
+    c.execute("""UPDATE compras_solicitudes SET material_id = %s, descripcion = NULL,
+                 nota = CONCAT_WS(' · ', NULLIF(TRIM(nota), ''), %s) WHERE oc_linea_id = %s RETURNING solicitado_por""",
+              (material_id, f"Pidieron «{texto}», no había: se cambió", lid))
+    solicitantes = sorted({r[0] for r in c.fetchall() if r[0]})
+    conn.commit()
+    c.execute("SELECT p.nombre FROM compras_oc o LEFT JOIN compras_proveedores p ON p.id = o.proveedor_id WHERE o.id = %s", (oc_id,))
+    proveedor = (c.fetchone() or ["?"])[0]
+    avisar_roles(c, ["inventario"], f"🔁 *Orden de compra {oc_id}* ({proveedor}): no había lo que pidieron y se cambió.\n"
+                 f"Pidieron: {fmt(cantidad)} × {texto}\nLlega: {nombre}\n{URL_APP}/compras/ordenes/{oc_id}",
+                 excepto=usuario, usuarios=solicitantes)
+    _avisar_creado(c, usuario, nombre, creado)
+    conn.close()
+    return {"ok": True}
 
 
 @router.post("/compras/desde_pedido/{pedido_id}")
@@ -580,10 +655,11 @@ def _oc(c, oc_id):
           "fecha": r[5].strftime("%d/%m/%Y"), "aprobado_por": r[6] or "", "aprobado": r[7].strftime("%d/%m/%Y") if r[7] else "",
           "proveedor": {"id": r[8], "nombre": r[9] or "(sin proveedor)", "nit": r[10] or "", "telefono": r[11] or "",
                         "correo": r[12] or "", "contacto": r[13] or ""}}
-    c.execute("""SELECT l.id, l.material_id, i.codigo, COALESCE(i.nombre, l.descripcion), i.unidad, l.cantidad, l.precio, l.recibido, i.stock
+    c.execute("""SELECT l.id, l.material_id, i.codigo, COALESCE(i.nombre, l.descripcion), i.unidad, l.cantidad, l.precio, l.recibido, i.stock,
+                        l.nota
                  FROM compras_oc_lineas l LEFT JOIN inv_materiales i ON i.id = l.material_id WHERE l.oc_id = %s ORDER BY l.id""", (oc_id,))
     oc["lineas"] = [{"id": x[0], "material_id": x[1], "codigo": x[2] or "", "nombre": x[3] or "", "unidad": x[4] or "und",
-                     "cantidad": x[5], "precio": x[6], "recibido": x[7], "stock": x[8],
+                     "cantidad": x[5], "precio": x[6], "recibido": x[7], "stock": x[8], "nota": x[9] or "",
                      "pendiente": max(Decimal(0), x[5] - x[7]),
                      "subtotal": (x[5] * x[6]) if x[6] is not None else None} for x in c.fetchall()]
     oc["total"] = sum((l["subtotal"] for l in oc["lineas"] if l["subtotal"] is not None), Decimal(0))
@@ -628,7 +704,7 @@ def ver_oc(request: Request, oc_id: int):
                  LEFT JOIN inv_materiales i ON i.id = s.material_id WHERE s.oc_id = %s ORDER BY s.id""", (oc_id,))
     motivos = sorted({r[0] for r in c.fetchall() if r[0]})
     contexto = {"oc": oc, "recepciones": recepciones, "motivos": motivos, "materiales": _materiales(c),
-                "proveedores": _proveedores(c), "pestana": "ordenes"}
+                "proveedores": _proveedores(c), "categorias": CATEGORIAS, "pestana": "ordenes"}
     conn.close()
     return _plantilla(request, "compras_oc.html", contexto)
 
