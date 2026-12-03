@@ -43,7 +43,9 @@
         </small>
         {% if s.nota %}<small>📝 {{ s.nota }}</small>{% endif %}</span>
       <b style="font-size:1.25rem; text-align:right">{{ fmt(s.cantidad) }}{% if s.estado == 'llegar' and s.recibido %}<small>llegaron {{ fmt(s.recibido) }}</small>{% endif %}</b>
-      {% if ver == 'pedir' and s.estado == 'pedir' %}<button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button>{% endif %}
+      {% if ver == 'pedir' and s.estado == 'pedir' %}<span style="display:flex; gap:6px; align-items:center">
+        {% if not s.material_id %}<button type="button" class="inv-btn suave btnVincular" data-id="{{ s.id }}" data-texto="{{ s.nombre }}" title="Si es un material del inventario, únalo para que al llegar se sume a la bodega" style="min-height:40px">🔗 Es del inventario</button>{% endif %}
+        <button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button></span>{% endif %}
     </label>
     {% endfor %}
   </div>
@@ -103,6 +105,27 @@
       <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
       <button type="submit" class="inv-btn primario">Solicitar</button>
     </div>
+  </form>
+</dialog>
+<dialog class="inv-dialog" id="dlgVinc">
+  <form method="dialog" onsubmit="return false">
+  <h2>🔗 Es del inventario</h2>
+  <p class="sub">Escrito: <b id="vTexto"></b></p>
+  <label>Escoja el material del inventario
+    <input id="vMat" list="dlMat" autocomplete="off" placeholder="Escriba y escoja de la lista"></label>
+  <div class="botones" style="justify-content:flex-end"><button type="button" class="inv-btn primario" id="vUnir">Unir a ese material</button></div>
+  <hr style="border:0; border-top:1px solid var(--inv-borde); margin:0; width:100%">
+  <p style="margin:0; font-weight:700">¿No está en el inventario? Créelo (queda con 0 en bodega):</p>
+  <label>Nombre<input id="vNombre" autocomplete="off"></label>
+  <div style="display:grid; grid-template-columns: 1fr 110px; gap:10px">
+    <label>Categoría<select id="vCategoria"><option value="">(la escoge el sistema)</option>{% for k in categorias %}<option>{{ k }}</option>{% endfor %}</select></label>
+    <label>Unidad<input id="vUnidad" value="und"></label>
+  </div>
+  <div class="error" id="vError"></div>
+  <div class="botones">
+    <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+    <button type="button" class="inv-btn suave" id="vCrear">＋ Crear y unir</button>
+  </div>
   </form>
 </dialog>
 <dialog class="inv-dialog dlg-xls" id="dlgXls">
@@ -208,6 +231,29 @@
     btnOC.disabled = true;
     const r = await invPost('/compras/ordenes', { proveedor_id: $('proveedor').value, solicitudes: ids });
     if (r.ok) location.href = '/compras/ordenes/' + r.datos.id; else { $('errorOC').textContent = r.error; btnOC.disabled = false; }
+  };
+
+  // ===== Solicitud escrita a mano que sí es del inventario: unirla a un material o crearlo =====
+  let vincId = null;
+  document.querySelectorAll('.btnVincular').forEach(b => b.onclick = ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    vincId = b.dataset.id;
+    $('vTexto').textContent = b.dataset.texto;
+    $('vMat').value = ''; $('vNombre').value = b.dataset.texto; $('vError').textContent = '';
+    $('dlgVinc').showModal(); $('vMat').focus();
+  });
+  const vOpcion = () => [...document.querySelectorAll('#dlMat option')].find(o => o.value === $('vMat').value);
+  $('vUnir').onclick = async () => {
+    const o = vOpcion();
+    if (!o) { $('vError').textContent = 'Escoja el material de la lista (escriba y toque la opción)'; return; }
+    const r = await invPost('/compras/solicitudes/' + vincId + '/vincular', { material_id: o.dataset.id });
+    if (r.ok) location.reload(); else $('vError').textContent = r.error;
+  };
+  $('vCrear').onclick = async () => {
+    if (!$('vNombre').value.trim()) { $('vError').textContent = 'Escriba el nombre del material'; return; }
+    if (!confirm('Se crea «' + $('vNombre').value.trim() + '» en el inventario con 0 en bodega. A don Carlos le llega un aviso. ¿Seguir?')) return;
+    const r = await invPost('/compras/solicitudes/' + vincId + '/vincular', { nombre: $('vNombre').value, categoria: $('vCategoria').value, unidad: $('vUnidad').value });
+    if (r.ok) location.reload(); else $('vError').textContent = r.error;
   };
 
   const btnAg = $('btnAgregarOC');

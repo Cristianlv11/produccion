@@ -21,7 +21,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from database import db
-from routers.inventario import _num, asegurar_schema_inventario, fmt, pesos
+from routers.inventario import CATEGORIAS, _num, asegurar_schema_inventario, categoria_de, fmt, pesos
 from routers.nomenclatura import buscar_material, firma, limpiar
 from routers.pedidos import asegurar_schema_pedidos
 from utils_wpp import URL_APP, avisar_roles
@@ -225,7 +225,7 @@ def ver_solicitudes(request: Request, ver: str = "pedir", agregar: int = 0):
                  WHERE o.estado IN ('borrador','aprobada','parcial') ORDER BY o.id DESC""")
     ocs_abiertas = [{"id": r[0], "estado": r[1], "proveedor": r[2] or "(sin proveedor)"} for r in c.fetchall()]
     contexto = {"solicitudes": solicitudes, "bajos": bajos if ver == "pedir" else [], "proveedores": _proveedores(c),
-                "ocs_abiertas": ocs_abiertas, "agregar": agregar,
+                "ocs_abiertas": ocs_abiertas, "agregar": agregar, "categorias": CATEGORIAS,
                 "materiales": _materiales(c), "pestana": "solicitudes", "ver": ver, "cuenta": cuenta}
     conn.close()
     return _plantilla(request, "compras_solicitudes.html", contexto)
@@ -274,6 +274,61 @@ def descartar_solicitud(request: Request, sid: int):
     conn.commit()
     conn.close()
     return {"ok": True}
+
+
+@router.post("/compras/solicitudes/{sid}/vincular")
+async def vincular_solicitud(request: Request, sid: int):
+    """Una solicitud escrita a mano que sí es del inventario: se une a un material que ya existe o se crea el
+    material (con 0 en bodega), para que al llegar se sume al inventario. El texto queda como alias."""
+    _permitido(request)
+    d = await request.json()
+    usuario = request.session.get("username")
+    conn, c = _conn()
+    c.execute("SELECT descripcion FROM compras_solicitudes WHERE id = %s AND estado = 'pendiente' AND material_id IS NULL FOR UPDATE", (sid,))
+    f = c.fetchone()
+    if not f:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Esa solicitud ya no está pendiente por pedir: recargue la página")
+    texto = f[0] or ""
+    creado = None
+    material_id = int(d.get("material_id") or 0) or None
+    if material_id:
+        c.execute("SELECT nombre FROM inv_materiales WHERE id = %s AND COALESCE(activo, TRUE)", (material_id,))
+        m = c.fetchone()
+        if not m:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Escoja el material de la lista")
+        nombre = m[0]
+    else:
+        nombre = re.sub(r"\s+", " ", (d.get("nombre") or "")).strip()[:200]
+        if not nombre:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Escoja el material de la lista o escriba el nombre para crearlo")
+        c.execute("SELECT id, nombre FROM inv_materiales WHERE UPPER(nombre) = UPPER(%s) AND COALESCE(activo, TRUE)", (nombre,))
+        ya = c.fetchone()
+        if ya:
+            material_id, nombre = ya
+        else:
+            categoria = d.get("categoria") if d.get("categoria") in CATEGORIAS else categoria_de(nombre)
+            unidad = (d.get("unidad") or "und").strip()[:20] or "und"
+            c.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM inv_materiales")
+            codigo = f"INV-{c.fetchone()[0]:04d}"
+            c.execute("""INSERT INTO inv_materiales (codigo, nombre, categoria, unidad, stock, nota)
+                         VALUES (%s,%s,%s,%s,0,%s) RETURNING id""",
+                      (codigo, nombre, categoria, unidad, f"Creado desde compras por {usuario}"))
+            material_id = c.fetchone()[0]
+            creado = codigo
+    c.execute("UPDATE compras_solicitudes SET material_id = %s, descripcion = NULL WHERE id = %s", (material_id, sid))
+    if texto and texto.strip().upper() != nombre.strip().upper():
+        c.execute("INSERT INTO inv_alias (material_id, texto, origen) VALUES (%s,%s,'solicitud') ON CONFLICT DO NOTHING",
+                  (material_id, texto))
+    conn.commit()
+    if creado:
+        avisar_roles(c, ["inventario"], f"📦 {usuario} creó *{nombre}* ({creado}) en el inventario, con 0 en bodega, para pedirlo. "
+                     f"Revise que no esté ya con otro nombre (si sí, únalos en «Repetidos»).\n{URL_APP}/inventario",
+                     excepto=usuario)
+    conn.close()
+    return {"ok": True, "material_id": material_id, "creado": creado}
 
 
 @router.post("/compras/desde_pedido/{pedido_id}")
