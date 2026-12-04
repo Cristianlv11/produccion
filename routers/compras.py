@@ -21,7 +21,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from database import db
-from routers.inventario import CATEGORIAS, _num, asegurar_schema_inventario, categoria_de, fmt, pesos
+from routers.inventario import CATEGORIAS, _fecha, _num, asegurar_schema_inventario, categoria_de, fmt, pesos
 from routers.nomenclatura import buscar_material, firma, limpiar
 from routers.pedidos import asegurar_schema_pedidos
 from utils_wpp import URL_APP, avisar_roles
@@ -174,6 +174,7 @@ def inicio_compras(request: Request):
 
 ESTADO_SOLICITUD_SQL = """
     CASE WHEN s.estado = 'pendiente' THEN 'pedir'
+         WHEN s.estado = 'entregada' THEN 'llego'
          WHEN o.estado = 'borrador' THEN 'borrador'
          WHEN o.estado = 'recibida' OR l.recibido >= l.cantidad THEN 'llego'
          WHEN o.estado IN ('aprobada', 'parcial') THEN 'llegar'
@@ -186,7 +187,7 @@ def _solicitudes(c, donde="TRUE", params=()):
     c.execute(f"""
         SELECT s.id, s.material_id, i.codigo, COALESCE(i.nombre, s.descripcion), i.unidad, i.stock, i.precio, s.cantidad,
                s.motivo, s.solicitado_por, s.creado, s.pedido_id, s.prioridad, s.nota, s.oc_id, l.precio, l.recibido,
-               {ESTADO_SOLICITUD_SQL}, p.nombre
+               {ESTADO_SOLICITUD_SQL}, p.nombre, s.estado = 'entregada'
         FROM compras_solicitudes s LEFT JOIN inv_materiales i ON i.id = s.material_id
         LEFT JOIN compras_oc o ON o.id = s.oc_id LEFT JOIN compras_oc_lineas l ON l.id = s.oc_linea_id
         LEFT JOIN compras_proveedores p ON p.id = o.proveedor_id
@@ -195,7 +196,8 @@ def _solicitudes(c, donde="TRUE", params=()):
              "stock": r[5], "precio": r[15] if r[15] is not None else r[6], "cantidad": r[7], "motivo": r[8] or "",
              "por": r[9] or "", "fecha": r[10].strftime("%d/%m/%Y"), "creado": r[10], "pedido_id": r[11],
              "prioridad": r[12] or "", "nota": r[13] or "", "oc_id": r[14], "recibido": r[16], "estado": r[17],
-             "estado_txt": ESTADOS_SOLICITUD[r[17]], "proveedor": r[18] or ""} for r in c.fetchall()]
+             "estado_txt": "Salió de bodega" if r[19] else ESTADOS_SOLICITUD[r[17]], "proveedor": r[18] or "",
+             "de_bodega": bool(r[19])} for r in c.fetchall()]
 
 
 @router.get("/compras/solicitudes", response_class=HTMLResponse)
@@ -357,6 +359,46 @@ async def vincular_solicitud(request: Request, sid: int):
     _avisar_creado(c, usuario, nombre, creado)
     conn.close()
     return {"ok": True, "material_id": material_id, "creado": creado}
+
+
+@router.post("/compras/solicitudes/{sid}/de_bodega")
+def solicitud_de_bodega(request: Request, sid: int):
+    """Lo pedido ya hay en bodega: no se compra. Se descuenta del inventario como una entrega a quien lo pidió y la
+    solicitud queda cerrada («Salió de bodega», en la pestaña «Llegó»). A inventario le llega aviso para entregarlo."""
+    _permitido(request)
+    usuario = request.session.get("username")
+    conn, c = _conn()
+    c.execute("""SELECT s.material_id, s.cantidad, s.motivo, s.solicitado_por FROM compras_solicitudes s
+                 WHERE s.id = %s AND s.estado = 'pendiente' FOR UPDATE""", (sid,))
+    f = c.fetchone()
+    if not f:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Esa solicitud ya no está pendiente por pedir: recargue la página")
+    material_id, cantidad, motivo, solicitante = f
+    if not material_id:
+        conn.close()
+        raise HTTPException(status_code=400, detail="No es del inventario: primero únala a un material con «🔗 Es del inventario»")
+    c.execute("SELECT stock, nombre, unidad FROM inv_materiales WHERE id = %s FOR UPDATE", (material_id,))
+    stock, nombre, unidad = c.fetchone()
+    stock = stock or Decimal(0)
+    if cantidad > stock:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"Solo hay {fmt(stock)} {unidad or 'und'} de «{nombre}»: no alcanza para {fmt(cantidad)}")
+    nuevo = stock - cantidad
+    destino = (motivo or solicitante or "Solicitud de compra")[:120]
+    c.execute("""INSERT INTO inv_movimientos (material_id, tipo, cantidad, stock_despues, destino, nota, fecha, usuario)
+                 VALUES (%s,'entrega',%s,%s,%s,%s,%s,%s)""",
+              (material_id, -cantidad, nuevo, destino, f"Solicitud de compra {sid}: había en bodega, no se compró", _fecha(None), usuario))
+    c.execute("UPDATE inv_materiales SET stock = %s WHERE id = %s", (nuevo, material_id))
+    c.execute("""UPDATE compras_solicitudes SET estado = 'entregada',
+                 nota = CONCAT_WS(' · ', NULLIF(TRIM(nota), ''), %s) WHERE id = %s""",
+              (f"Salió de bodega ({usuario})", sid))
+    conn.commit()
+    avisar_roles(c, ["inventario"], f"📦 *Sale de bodega:* {fmt(cantidad)} {unidad or 'und'} de {nombre} para {destino}\n"
+                 f"{usuario} lo marcó en compras: ya se descontó del inventario (quedan {fmt(nuevo)}). Entréguelo, por favor.\n"
+                 f"{URL_APP}/inventario", excepto=usuario, usuarios=[solicitante] if solicitante else None)
+    conn.close()
+    return {"ok": True, "stock": fmt(nuevo)}
 
 
 @router.post("/compras/ordenes/{oc_id}/linea/{lid}/cambiar")

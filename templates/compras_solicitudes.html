@@ -40,11 +40,14 @@
           {{ s.fecha }}{% if s.por %} · {{ s.por }}{% endif %}
           {% if s.oc_id %} · <a href="/compras/ordenes/{{ s.oc_id }}">OC {{ s.oc_id }}{% if s.proveedor %} · {{ s.proveedor }}{% endif %}</a>{% endif %}
           {% if s.estado == 'borrador' %}<span class="chip gris">En borrador</span>{% endif %}
+          {% if s.de_bodega %}<span class="chip verde">📦 Salió de bodega</span>{% endif %}
         </small>
         {% if s.nota %}<small>📝 {{ s.nota }}</small>{% endif %}</span>
       <b style="font-size:1.25rem; text-align:right">{{ fmt(s.cantidad) }}{% if s.estado == 'llegar' and s.recibido %}<small>llegaron {{ fmt(s.recibido) }}</small>{% endif %}</b>
       {% if ver == 'pedir' and s.estado == 'pedir' %}<span style="display:flex; gap:6px; align-items:center">
-        {% if not s.material_id %}<button type="button" class="inv-btn suave btnVincular" data-id="{{ s.id }}" data-texto="{{ s.nombre }}" title="Si es un material del inventario, únalo para que al llegar se sume a la bodega" style="min-height:40px">🔗 Es del inventario</button>{% endif %}        <button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button></span>{% endif %}
+        {% if not s.material_id %}<button type="button" class="inv-btn suave btnVincular" data-id="{{ s.id }}" data-texto="{{ s.nombre }}" title="Si es un material del inventario, únalo para que al llegar se sume a la bodega" style="min-height:40px">🔗 Es del inventario</button>{% endif %}
+        {% if s.material_id and s.stock is not none and s.stock >= s.cantidad %}<button type="button" class="inv-btn suave btnBodega" data-id="{{ s.id }}" data-texto="{{ fmt(s.cantidad) }} {{ s.unidad }} de «{{ s.nombre }}»{{ ' para ' ~ s.motivo if s.motivo else '' }}" title="Ya hay en bodega: no se compra, se descuenta del inventario" style="min-height:40px">📦 Sale de bodega</button>{% endif %}
+        <button type="button" class="inv-btn suave btnDescartar" data-id="{{ s.id }}" aria-label="Descartar" style="min-height:40px">✕</button></span>{% endif %}
     </label>
     {% endfor %}
   </div>
@@ -222,6 +225,12 @@
     if (!confirm('¿Descartar esta solicitud de compra?')) return;
     const r = await invPost('/compras/solicitudes/' + b.dataset.id + '/descartar', {});
     if (r.ok) b.closest('.fila').remove(); else alert(r.error);
+  });
+  document.querySelectorAll('.btnBodega').forEach(b => b.onclick = async ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (!confirm('Sale de bodega: ' + b.dataset.texto + '.\n\nNo se compra: se descuenta del inventario y a don Carlos le llega aviso para entregarlo. ¿Seguir?')) return;
+    const r = await invPost('/compras/solicitudes/' + b.dataset.id + '/de_bodega', {});
+    if (r.ok) location.reload(); else alert(r.error);
   });
   const btnOC = $('btnOC');
   if (btnOC) btnOC.onclick = async () => {
