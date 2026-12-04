@@ -100,15 +100,55 @@ def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None
     si no hay correo o el servicio no responde, solo queda en el registro del servidor.
     El mensaje usa *negrita* de WhatsApp; la primera línea es el asunto."""
     try:
-        cursor.execute("""SELECT DISTINCT correo FROM users
-                          WHERE COALESCE(activo, TRUE) AND COALESCE(correo, '') <> ''
+        cursor.execute("""SELECT id, correo FROM users
+                          WHERE COALESCE(activo, TRUE)
                             AND (role = ANY(%s) OR username = ANY(%s)) AND username IS DISTINCT FROM %s""",
                        (list(roles or []), list(usuarios or []), excepto))
-        destinos = [r[0] for r in cursor.fetchall()]
+        filas = cursor.fetchall()
     except Exception as e:  # noqa: BLE001 — un aviso nunca debe tumbar la operación
         print("No se pudo enviar el aviso:", e)
         return
+    destinos = sorted({r[1].strip() for r in filas if (r[1] or "").strip()})
     texto = mensaje.replace("*", "")
     asunto = texto.split("\n", 1)[0][:120]
+    guardar_avisos_app([r[0] for r in filas], texto)
     for destino in destinos:
         threading.Thread(target=enviar_correo_background, args=(destino, asunto, texto), daemon=True).start()
+
+
+_tabla_avisos_lista = False
+
+
+def guardar_avisos_app(user_ids, texto: str):
+    """Deja el aviso para la app del celular de cada usuario: la app los consulta y los muestra como notificación.
+    Va en su propia conexión para no mezclarse con la transacción de quien avisa. Nunca falla."""
+    global _tabla_avisos_lista
+    if not user_ids:
+        return
+    import re
+    from database import db
+    lineas = texto.strip().split("\n")
+    url = next((m.group(1) for m in (re.search(r"(https?://\S+)", l) for l in lineas) if m), "")
+    cuerpo = "\n".join(l for l in lineas[1:] if not re.fullmatch(r"\s*https?://\S+\s*", l)).strip()
+    ruta = re.sub(r"^https?://[^/]+", "", url)
+    titulo = lineas[0]
+    if not cuerpo:  # aviso de una sola línea: en el celular se corta el título, mejor como texto
+        titulo, cuerpo = "Total Agro", lineas[0]
+    try:
+        conn = db()
+        try:
+            c = conn.cursor()
+            if not _tabla_avisos_lista:
+                c.execute("""CREATE TABLE IF NOT EXISTS avisos_app (
+                                 id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, titulo TEXT NOT NULL, texto TEXT,
+                                 ruta TEXT, creado TIMESTAMP DEFAULT NOW())""")
+                c.execute("CREATE INDEX IF NOT EXISTS avisos_app_user ON avisos_app (user_id, id)")
+                _tabla_avisos_lista = True
+            for uid in set(user_ids):
+                c.execute("INSERT INTO avisos_app (user_id, titulo, texto, ruta) VALUES (%s,%s,%s,%s)",
+                          (uid, titulo[:200], cuerpo[:1000], ruta[:300] or None))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        print("No se pudo guardar el aviso para la app:", e)

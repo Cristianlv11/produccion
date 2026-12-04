@@ -212,6 +212,30 @@ MODULOS_APP = {
 }
 
 
+@router.get("/android/avisos")
+def avisos_app(desde: int = 0, payload: dict = Depends(leer_token_android)):
+    """Avisos nuevos para la app (los mismos que llegan por correo). La primera vez (desde=0) solo devuelve el último
+    número, para no mostrar de golpe los avisos viejos."""
+    conn = db()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT to_regclass('avisos_app')")
+        if not c.fetchone()[0]:
+            return {"ultimo": max(desde, 0), "avisos": []}
+        uid = payload.get("user_id")
+        c.execute("SELECT COALESCE(MAX(id), 0) FROM avisos_app WHERE user_id = %s", (uid,))
+        ultimo = c.fetchone()[0]
+        if desde <= 0 or desde > ultimo:
+            return {"ultimo": ultimo, "avisos": []}
+        c.execute("""SELECT id, titulo, COALESCE(texto, ''), COALESCE(ruta, '') FROM avisos_app
+                     WHERE user_id = %s AND id > %s AND creado > NOW() - INTERVAL '3 days' ORDER BY id LIMIT 20""",
+                  (uid, desde))
+        avisos = [{"id": r[0], "titulo": r[1], "texto": r[2], "ruta": r[3]} for r in c.fetchall()]
+        return {"ultimo": ultimo, "avisos": avisos}
+    finally:
+        conn.close()
+
+
 @router.get("/android/modulos")
 def modulos_app(payload: dict = Depends(leer_token_android)):
     """Módulos del inicio de la app para el usuario del token."""

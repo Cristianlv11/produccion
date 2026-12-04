@@ -602,7 +602,7 @@ def avisar_orden_cerrada(cursor, orden_id: int):
             return
         cliente = q["cliente"]["nombre"] if q["cliente"] else ""
         lugar = q["cliente"]["municipio"] if q["cliente"] else ""
-        avisar_roles(cursor, ["ventas"], f"✅ *Máquinas listas para despacho* · venta {q['numero']} · {cliente} ({lugar})\n"
+        avisar_roles(cursor, ["ventas", "seguimiento"], f"✅ *Máquinas listas para despacho* · venta {q['numero']} · {cliente} ({lugar})\n"
                      + "\n".join(f"{l['cantidad']} × {l['descripcion'][:60]}" for l in q["lineas"] if l["maquina_id"])
                      + f"\n{URL_APP}/ventas/cotizacion/{q['id']}")
     except Exception as e:  # noqa: BLE001
