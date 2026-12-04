@@ -1036,8 +1036,53 @@ async def leer_factura(request: Request, oc_id: int, archivos: list[UploadFile] 
     conn, c = _conn()
     oc = _oc(c, oc_id)
     avisos = comparar_factura(c, oc, factura)
+    otras = _otras_oc_de_la_factura(c, oc, factura, avisos)
     conn.close()
-    return Response(json.dumps({"ok": True, "factura": factura, "avisos": avisos}, default=_json), media_type="application/json")
+    return Response(json.dumps({"ok": True, "factura": factura, "avisos": avisos, "otras": otras}, default=_json),
+                    media_type="application/json")
+
+
+def _otras_oc_de_la_factura(c, oc, factura, avisos):
+    """Una sola factura puede traer lo de varias OC del mismo proveedor. Lo que no se reconoció en esta orden se busca en
+    las otras órdenes abiertas de ese proveedor (o del NIT de la factura); lo que aparezca queda marcado con su OC para
+    recibirlo de una vez. Cambia factura y avisos y devuelve esas órdenes con sus líneas."""
+    for ln in factura["lineas"]:
+        ln["oc_id"] = oc["id"] if ln.get("oc_linea_id") else None
+    sueltas = [ln for ln in factura["lineas"] if not ln.get("oc_linea_id")]
+    if not sueltas:
+        return []
+    c.execute("""SELECT o.id FROM compras_oc o LEFT JOIN compras_proveedores p ON p.id = o.proveedor_id
+                 WHERE o.estado IN ('aprobada', 'parcial') AND o.id <> %s
+                   AND (o.proveedor_id = %s OR (%s <> '' AND REGEXP_REPLACE(SPLIT_PART(COALESCE(p.nit, ''), '-', 1), '[^0-9]', '', 'g') = %s))
+                 ORDER BY o.id""",
+              (oc["id"], oc["proveedor"]["id"], factura.get("nit") or "", factura.get("nit") or ""))
+    otras = []
+    for (otra_id,) in c.fetchall():
+        quedan = [ln for ln in sueltas if not ln.get("oc_linea_id")]
+        if not quedan:
+            break
+        otra = _oc(c, otra_id)
+        sub = {"nit": "", "lineas": quedan}  # el NIT ya se revisó con la primera orden
+        av = comparar_factura(c, otra, sub)
+        encontradas = [ln for ln in quedan if ln.get("oc_linea_id")]
+        if not encontradas:
+            for ln in quedan:  # comparar_factura las deja en None; se dejan como estaban
+                ln["oc_linea_id"] = None
+            continue
+        for ln in encontradas:
+            ln["oc_id"] = otra_id
+        avisos.extend(a for a in av if "no se reconoció" not in a)
+        otras.append({"id": otra_id, "estado": otra["estado"],
+                      "lineas": [{"id": l["id"], "nombre": l["nombre"], "codigo": l["codigo"], "material_id": l["material_id"],
+                                  "cantidad": l["cantidad"], "recibido": l["recibido"], "pendiente": l["pendiente"],
+                                  "precio": l["precio"]} for l in otra["lineas"]]})
+    # Los avisos de «no se reconoció» de lo que sí apareció en otra orden ya no aplican
+    ya = {f"«{ln['texto']}»" for ln in factura["lineas"] if ln.get("oc_id") and ln["oc_id"] != oc["id"]}
+    avisos[:] = [a for a in avisos if not ("no se reconoció" in a and any(a.startswith(t) for t in ya))]
+    for o in otras:
+        n = sum(1 for ln in factura["lineas"] if ln.get("oc_id") == o["id"])
+        avisos.insert(0, f"Esta factura también trae {n} artículo{'s' if n != 1 else ''} de la OC {o['id']}: se reciben juntas, cada una con su llegada")
+    return otras
 
 
 # ===================== Recepción =====================
@@ -1058,7 +1103,8 @@ def ver_recibir(request: Request, oc_id: int):
 
 @router.post("/compras/ordenes/{oc_id}/recibir")
 async def recibir(request: Request, oc_id: int, datos: str = Form(...), archivos: list[UploadFile] = File(None)):
-    """Registra lo que llegó: entra al inventario con su precio, se guardan los soportes y los alias de la factura."""
+    """Registra lo que llegó: entra al inventario con su precio, se guardan los soportes y los alias de la factura.
+    Si la misma factura trae lo de otras OC abiertas del mismo proveedor, cada orden queda con su recepción, todo junto."""
     _permitido(request)
     d = json.loads(datos)
     items = [x for x in d.get("items") or [] if str(x.get("cantidad") or "").strip() not in ("", "0")]
@@ -1075,6 +1121,54 @@ async def recibir(request: Request, oc_id: int, datos: str = Form(...), archivos
     if oc["estado"] not in ("aprobada", "parcial"):
         conn.close()
         raise HTTPException(status_code=400, detail="Esta orden no está esperando material")
+    # A qué orden va cada material: esta u otra abierta del mismo proveedor que venga en la misma factura
+    ordenes = {oc_id: oc}
+    linea_oc = {l["id"]: oc_id for l in oc["lineas"]}
+    otras_ids = sorted({int(x) for x in d.get("otras_oc") or [] if int(x) != oc_id})
+    for otra_id in otras_ids:
+        otra = _oc(c, otra_id)
+        if otra["estado"] not in ("aprobada", "parcial") or otra["proveedor"]["id"] != oc["proveedor"]["id"] and not (
+                d.get("factura") and _nit(otra["proveedor"]["nit"]) == _nit((d.get("factura") or {}).get("nit"))):
+            conn.close()
+            raise HTTPException(status_code=400, detail=f"La OC {otra_id} no está esperando material de este proveedor")
+        ordenes[otra_id] = otra
+        linea_oc.update({l["id"]: otra_id for l in otra["lineas"]})
+    por_oc = {}
+    for x in items:
+        destino = linea_oc.get(int(x["linea_id"]))
+        if not destino:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Un material no es de esta orden")
+        por_oc.setdefault(destino, []).append(x)
+    alias_por_oc = {}
+    for a in d.get("alias") or []:
+        destino = linea_oc.get(int(a.get("linea_id") or 0))
+        if destino:
+            alias_por_oc.setdefault(destino, []).append(a)
+    juntas = sorted(por_oc)
+    resultados = []
+    for un_oc in juntas:
+        compartida = [o for o in juntas if o != un_oc]
+        nota = (d.get("nota") or "").strip()
+        if compartida:
+            nota = " · ".join(t for t in [nota, "Misma factura que la OC " + ", ".join(map(str, compartida))] if t)
+        resultados.append(_registrar_recepcion(c, ordenes[un_oc], por_oc[un_oc], alias_por_oc.get(un_oc, []), tipo, numero, d,
+                                               nota[:300], usuario, soportes))
+    conn.commit()
+    for un_oc, nombres, faltan in resultados:
+        o = ordenes[un_oc]
+        c.execute("SELECT DISTINCT solicitado_por FROM compras_solicitudes WHERE oc_id = %s AND solicitado_por IS NOT NULL", (un_oc,))
+        solicitantes = [r[0] for r in c.fetchall()]
+        avisar_roles(c, ["compras"], f"📥 *Llegó material* de la orden de compra {un_oc} ({o['proveedor']['nombre']}): {nombres}"
+                     + (" · falta una parte" if faltan else " · completa") + f"\n{URL_APP}/compras/ordenes/{un_oc}",
+                     excepto=usuario, usuarios=solicitantes)
+    conn.close()
+    return {"ok": True, "ordenes": juntas}
+
+
+def _registrar_recepcion(c, oc, items, alias, tipo, numero, d, nota, usuario, soportes):
+    """Una recepción de una OC: entra al inventario, marca lo recibido, guarda alias y soportes. No hace commit."""
+    oc_id = oc["id"]
     lineas = {l["id"]: l for l in oc["lineas"]}
     factura = d.get("factura") or {}
     c.execute("""INSERT INTO compras_recepciones (oc_id, documento_tipo, documento_numero, factura_numero, factura_nit, factura_total,
@@ -1082,14 +1176,10 @@ async def recibir(request: Request, oc_id: int, datos: str = Form(...), archivos
               (oc_id, tipo, numero, (factura.get("numero") or "")[:60] or None, (factura.get("nit") or "")[:30] or None,
                _dec(factura.get("total")) if factura.get("total") is not None else None,
                json.dumps(d.get("avisos") or [], ensure_ascii=False) if d.get("avisos") else None,
-               (d.get("nota") or "").strip()[:300] or None, usuario))
+               nota or None, usuario))
     rid = c.fetchone()[0]
     for x in items:
-        ol = lineas.get(int(x["linea_id"]))
-        if not ol:
-            conn.rollback()
-            conn.close()
-            raise HTTPException(status_code=400, detail="Un material no es de esta orden")
+        ol = lineas[int(x["linea_id"])]
         cant = _num(x.get("cantidad"))
         precio = _num(x["precio"], "precio", positivo=False) if str(x.get("precio") or "").strip() else ol["precio"]
         if not ol["material_id"]:  # herramienta o dotación: no es del inventario, solo se marca lo que llegó
@@ -1109,7 +1199,7 @@ async def recibir(request: Request, oc_id: int, datos: str = Form(...), archivos
         c.execute("INSERT INTO compras_recepcion_lineas (recepcion_id, oc_linea_id, material_id, cantidad, precio) VALUES (%s,%s,%s,%s,%s)",
                   (rid, ol["id"], ol["material_id"], cant, precio))
     # Alias: el texto con que el proveedor factura cada material, para reconocerlo solo la próxima vez
-    for a in d.get("alias") or []:
+    for a in alias:
         ol = lineas.get(int(a.get("linea_id") or 0))
         texto = (a.get("texto") or "").strip()[:200]
         if ol and ol["material_id"] and texto:
@@ -1121,15 +1211,8 @@ async def recibir(request: Request, oc_id: int, datos: str = Form(...), archivos
     c.execute("""SELECT COUNT(*) FILTER (WHERE recibido < cantidad) FROM compras_oc_lineas WHERE oc_id = %s""", (oc_id,))
     faltan = c.fetchone()[0]
     c.execute("UPDATE compras_oc SET estado = %s WHERE id = %s", ("parcial" if faltan else "recibida", oc_id))
-    conn.commit()
-    c.execute("SELECT DISTINCT solicitado_por FROM compras_solicitudes WHERE oc_id = %s AND solicitado_por IS NOT NULL", (oc_id,))
-    solicitantes = [r[0] for r in c.fetchall()]
     nombres = ", ".join(lineas[int(x["linea_id"])]["nombre"] for x in items[:4]) + ("…" if len(items) > 4 else "")
-    avisar_roles(c, ["compras"], f"📥 *Llegó material* de la orden de compra {oc_id} ({oc['proveedor']['nombre']}): {nombres}"
-                 + (" · falta una parte" if faltan else " · completa") + f"\n{URL_APP}/compras/ordenes/{oc_id}",
-                 excepto=usuario, usuarios=solicitantes)
-    conn.close()
-    return {"ok": True}
+    return oc_id, nombres, faltan
 
 
 @router.post("/compras/recepciones/{rid}/archivos")

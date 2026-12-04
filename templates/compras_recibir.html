@@ -37,6 +37,7 @@
     </div>
     {% endfor %}
   </div>
+  <div id="otrasOC"></div>
   <label style="display:block; margin-top:12px">Nota (opcional)<input id="nota" class="inv-btn" style="width:100%" placeholder="Ej.: llegaron 2 cajas golpeadas"></label>
   <div class="barra-acc" style="justify-content:flex-end; margin-bottom:90px">
     <span class="error" id="error"></span>
@@ -57,9 +58,10 @@
 <script>
 (function () {
   const $ = id => document.getElementById(id);
-  const lineasOC = {{ oc.lineas|map(attribute='id')|list|tojson }};
-  const nombresOC = {{ oc.lineas|map(attribute='nombre')|list|tojson }};
-  let factura = null, avisos = [];
+  const lineasEsta = {{ oc.lineas|map(attribute='id')|list|tojson }};
+  const nombresEsta = {{ oc.lineas|map(attribute='nombre')|list|tojson }};
+  let lineasOC = lineasEsta.slice(), nombresOC = nombresEsta.slice();
+  let factura = null, avisos = [], otras = [];
   // Aviso si se sale sin guardar: subir la factura solo la lee y la compara; lo que registra la llegada es el botón de guardar
   let cambios = false, guardando = false;
   const marcar = () => { cambios = true; $('sinGuardar').hidden = false; };
@@ -87,7 +89,7 @@
     if (sueltas.length) {
       h += '<p style="margin:8px 0 4px"><b>Enlace a mano lo que no se reconoció:</b></p>';
       h += sueltas.map(([l, i]) => `<label style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:4px 0">«${esc(l.texto)}» (${fmtNum(l.cantidad)})
-        <select data-i="${i}" class="enlazar inv-btn" style="min-height:40px"><option value="">— no es de esta orden —</option>
+        <select data-i="${i}" class="enlazar inv-btn" style="min-height:40px"><option value="">— no es de ${otras.length ? 'estas órdenes' : 'esta orden'} —</option>
         ${lineasOC.map((id, k) => `<option value="${id}">${esc(nombresOC[k])}</option>`).join('')}</select></label>`).join('');
     }
     caja.innerHTML = h + '</div>';
@@ -108,15 +110,35 @@
       if (precio && c) precio.value = fmtNum(valor / c);
     });
   }
+  // Lo de otras OC del mismo proveedor que viene en la misma factura: se muestra aquí para recibirlo de una vez
+  function pintarOtras() {
+    lineasOC = lineasEsta.slice(); nombresOC = nombresEsta.slice();
+    $('otrasOC').innerHTML = otras.map(o => {
+      o.lineas.forEach(l => { lineasOC.push(l.id); nombresOC.push('OC ' + o.id + ' · ' + l.nombre); });
+      return `<div class="tabla" style="margin-top:12px; border:2px solid #86c17f">
+        <h2 style="font-size:1.05rem; margin:12px 0 0">También en esta factura: <a href="/compras/ordenes/${o.id}" target="_blank">OC ${o.id}</a></h2>
+        <p class="inv-sub" style="margin:2px 0 6px">Se recibe junto con esta orden: cada una queda con su llegada y la misma factura.</p>` +
+        o.lineas.map(l => `<div class="fila linea" data-id="${l.id}" data-oc="${o.id}" style="grid-template-columns: 1fr auto auto">
+          <span><b>${esc(l.nombre)}</b><small>${l.material_id ? esc(l.codigo) : 'No es del inventario'} · pedidos ${fmtNum(l.cantidad)}, ya llegaron ${fmtNum(l.recibido)}</small>
+          <small class="fact"></small></span>` +
+          (l.pendiente > 0
+            ? `<label style="text-align:right"><small>Llegó</small><input class="num cant" inputmode="decimal" value="" placeholder="0"></label>
+               <label style="text-align:right"><small>Precio und</small><input class="num precio" inputmode="decimal" value="${l.precio == null ? '' : fmtNum(l.precio)}" style="width:120px"></label>`
+            : '<span class="chip verde">✓ Completo</span><span></span>') + '</div>').join('') + '</div>';
+    }).join('');
+    $('otrasOC').querySelectorAll('.cant, .precio').forEach(i => i.addEventListener('input', marcar));
+  }
   $('archivos').onchange = async () => {
     marcar();
     const files = [...$('archivos').files].filter(f => /\.(xml|zip)$/i.test(f.name));
-    factura = null; avisos = [];
+    factura = null; avisos = []; otras = [];
+    pintarOtras();
     if (files.length) {
       const fd = new FormData(); files.forEach(f => fd.append('archivos', f));
       const r = await invForm('/compras/ordenes/{{ oc.id }}/leer_factura', fd);
       if (r.ok) {
-        factura = r.datos.factura; avisos = r.datos.avisos;
+        factura = r.datos.factura; avisos = r.datos.avisos; otras = r.datos.otras || [];
+        pintarOtras();
         $('docTipo').value = 'factura';
         if (!$('docNum').value) $('docNum').value = factura.numero;
         aplicar();
@@ -137,6 +159,7 @@
       datos.avisos = avisos;
       datos.alias = factura.lineas.filter(l => l.oc_linea_id).map(l => ({ linea_id: l.oc_linea_id, texto: l.texto }));
     }
+    datos.otras_oc = [...new Set(items.map(x => document.querySelector(`.linea[data-id="${x.linea_id}"]`).dataset.oc).filter(Boolean))];
     const fd = new FormData();
     fd.append('datos', JSON.stringify(datos));
     [...$('archivos').files].forEach(f => fd.append('archivos', f));
