@@ -49,6 +49,7 @@
         {{ item("/compras/solicitudes", "Por comprar", none) }}
         {{ item("/compras/ordenes", "Órdenes de compra", ["/compras/ordenes"]) }}
         {{ item("/compras/proveedores", "Proveedores", none) }}
+        {{ item("/inventario", "Inventario", ["/inventario"]) }}
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "supervisor" %}
         <a href="/produccion_en_proceso">Producto en proceso</a>

@@ -23,7 +23,7 @@ from routers.nomenclatura import FAMILIAS, ORDEN_FAMILIAS, armar_nombre, faltant
 router = APIRouter()
 TZ = ZoneInfo("America/Bogota")
 
-ROLES_INVENTARIO = ("admin", "inventario")
+ROLES_INVENTARIO = ("admin", "inventario", "compras")
 
 CATEGORIAS = [
     "Láminas",

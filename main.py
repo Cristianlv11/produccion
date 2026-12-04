@@ -145,6 +145,10 @@ async def proteger_rutas_administrativas(request: Request, call_next):
         if ((path == "/inventario" or path.startswith("/inventario/") or path == "/compras" or path.startswith("/compras/"))
                 and request.session.get("username") and request.session.get("role") == "inventario"):
             return await call_next(request)
+        # Compras (Kari) también maneja el inventario: recibe material con las facturas y revisa el de Carlos
+        if ((path == "/inventario" or path.startswith("/inventario/")) and request.session.get("username")
+                and request.session.get("role") == "compras"):
+            return await call_next(request)
         # Perfil de ventas (Lina, contabilidad): cotizaciones, ventas, clientes y proyección
         if ((path == "/ventas" or path.startswith("/ventas/")) and request.session.get("username")
                 and request.session.get("role") == "ventas"):

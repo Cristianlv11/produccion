@@ -9,7 +9,7 @@
   {% for clave, href, ico, texto in secciones %}
   <a href="{{ href }}" {% if pestana == clave %}class="activo" aria-current="page"{% endif %}>{{ ico }} {{ texto }}</a>
   {% endfor %}
-  {% if request.session.get("role") in ("admin", "inventario") %}<a href="/inventario">📦 Inventario</a>{% endif %}
+  {% if request.session.get("role") in ("admin", "inventario", "compras") %}<a href="/inventario">📦 Inventario</a>{% endif %}
 </nav>
 <nav class="inv-abajo" aria-label="Secciones de compras">
   {% for clave, href, ico, texto in secciones %}
