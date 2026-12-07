@@ -52,7 +52,26 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 def service_worker():
     return FileResponse("static/sw.js", media_type="application/javascript")
 
+@app.get("/salud", include_in_schema=False)
+def salud():
+    """Comprobación de Railway antes de pasar a una versión nueva: si esto no responde 200 (la app no arranca bien
+    o no llega a la base de datos), Railway deja la versión anterior funcionando."""
+    from fastapi.responses import JSONResponse
+    try:
+        conn = db()
+        try:
+            c = conn.cursor()
+            c.execute("SELECT 1")
+            c.fetchone()
+        finally:
+            conn.close()
+        return {"ok": True}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(e)[:200]}, status_code=503)
+
+
 RUTAS_PUBLICAS_EXACTAS = {
+    "/salud",
     "/admin",
     "/logout",
     "/registro_android",
