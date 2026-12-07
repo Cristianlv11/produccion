@@ -100,7 +100,7 @@ def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None
     si no hay correo o el servicio no responde, solo queda en el registro del servidor.
     El mensaje usa *negrita* de WhatsApp; la primera línea es el asunto."""
     try:
-        cursor.execute("""SELECT id, correo FROM users
+        cursor.execute("""SELECT id, correo, telefono FROM users
                           WHERE COALESCE(activo, TRUE)
                             AND (role = ANY(%s) OR username = ANY(%s)) AND username IS DISTINCT FROM %s""",
                        (list(roles or []), list(usuarios or []), excepto))
@@ -114,6 +114,46 @@ def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None
     guardar_avisos_app([r[0] for r in filas], texto)
     for destino in destinos:
         threading.Thread(target=enviar_correo_background, args=(destino, asunto, texto), daemon=True).start()
+    for numero in sorted({n for n in (numero_whatsapp(r[2]) for r in filas) if n}):
+        threading.Thread(target=enviar_aviso_whatsapp, args=(numero, texto), daemon=True).start()
+
+
+def numero_whatsapp(telefono) -> str:
+    """Celular en formato internacional sin «+» (573001234567); los de 10 dígitos se toman como de Colombia."""
+    digitos = "".join(ch for ch in str(telefono or "") if ch.isdigit())
+    if len(digitos) == 10 and digitos.startswith("3"):
+        digitos = "57" + digitos
+    return digitos if len(digitos) >= 11 else ""
+
+
+def texto_para_plantilla(texto: str) -> str:
+    """WhatsApp no acepta saltos de línea ni muchos espacios dentro de una variable de plantilla: las líneas van
+    separadas por « · » y sin los enlaces (el mensaje ya dice que se vea en la app)."""
+    import re
+    lineas = [l.strip() for l in texto.replace("*", "").split("\n")]
+    lineas = [re.sub(r"\s+", " ", l) for l in lineas if l and not re.fullmatch(r"https?://\S+", l)]
+    return " · ".join(lineas)[:900] or "Tienes un aviso nuevo."
+
+
+def enviar_aviso_whatsapp(numero: str, texto: str):
+    """Aviso por la API de WhatsApp de Meta con la plantilla aprobada (número de Total Agro Avisos).
+    Variables: WHATSAPP_TOKEN y, opcionales, WHATSAPP_PHONE_ID, WHATSAPP_PLANTILLA y WHATSAPP_IDIOMA. Nunca falla."""
+    token = os.getenv("WHATSAPP_TOKEN", "").strip()
+    if not token:
+        return
+    phone_id = os.getenv("WHATSAPP_PHONE_ID", "1501086203094137").strip()
+    cuerpo = {"messaging_product": "whatsapp", "to": numero, "type": "template",
+              "template": {"name": os.getenv("WHATSAPP_PLANTILLA", "aviso_sistema").strip(),
+                           "language": {"code": os.getenv("WHATSAPP_IDIOMA", "es").strip()},
+                           "components": [{"type": "body", "parameters": [
+                               {"type": "text", "text": texto_para_plantilla(texto)}]}]}}
+    try:
+        r = requests.post(f"https://graph.facebook.com/v23.0/{phone_id}/messages", json=cuerpo,
+                          headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        if r.status_code >= 300:
+            print(f"Error enviando WhatsApp a ...{numero[-4:]}: {r.status_code} {r.text[:300]}")
+    except Exception as e:  # noqa: BLE001
+        print(f"Error enviando WhatsApp a ...{numero[-4:]}: {e}")
 
 
 _tabla_avisos_lista = False
