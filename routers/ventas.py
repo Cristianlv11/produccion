@@ -27,6 +27,8 @@ from utils_wpp import URL_APP, avisar_roles
 
 router = APIRouter()
 
+PRIORIDADES = {"alta": "🔴 Alta", "media": "🟡 Media", "baja": "🔵 Baja"}
+
 ROLES_VENTAS = ("admin", "ventas")
 IVAS = {"excluido": ("Excluido", Decimal(0)), "exento": ("Exento", Decimal(0)), "5": ("5%", Decimal("0.05")),
         "19": ("19%", Decimal("0.19"))}
@@ -123,6 +125,8 @@ def asegurar_schema_ventas(cursor):
     cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS despacho_fecha DATE")
     # Quién de la empresa pidió la cotización o la factura (interno: no sale en el PDF del cliente)
     cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS solicitado_por TEXT")
+    # Prioridad que pone ventas (alta/media/baja): producción la usa para ordenar el día
+    cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS prioridad TEXT")
     # Historial del despacho: cada cambio de fecha o motivo queda anotado (control de por qué no se despachó a tiempo)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS ventas_despacho_log(
@@ -178,7 +182,7 @@ def pesos2(n) -> str:
 
 
 def _plantilla(request: Request, nombre: str, contexto: dict):
-    contexto.update({"request": request, "fmt": fmt, "pesos": pesos, "pesos2": pesos2, "IVAS": IVAS})
+    contexto.update({"request": request, "fmt": fmt, "pesos": pesos, "pesos2": pesos2, "IVAS": IVAS, "prioridades": PRIORIDADES})
     return request.app.state.templates.TemplateResponse(request=request, name=nombre, context=contexto)
 
 
@@ -242,7 +246,8 @@ def _cotizacion(c, cot_id):
                         q.condiciones_flete, q.valor_transporte, q.nota, q.observaciones, q.responsable, q.cargo,
                         q.responsable_correo, q.responsable_tel, q.estado, q.fecha_venta, q.fecha_entrega, q.anticipo,
                         q.credito, q.venta_nota, q.motivo_perdida, q.despachada, q.creado_por,
-                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por
+                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por,
+                        COALESCE(q.prioridad, 'media')
                  FROM ventas_cotizaciones q WHERE q.id = %s""", (cot_id,))
     r = c.fetchone()
     if not r:
@@ -250,7 +255,7 @@ def _cotizacion(c, cot_id):
     campos = ["id", "numero", "cliente_id", "fecha", "destino", "forma_pago", "tiempo_entrega", "garantia", "vigencia",
               "condiciones_flete", "valor_transporte", "nota", "observaciones", "responsable", "cargo", "responsable_correo",
               "responsable_tel", "estado", "fecha_venta", "fecha_entrega", "anticipo", "credito", "venta_nota",
-              "motivo_perdida", "despachada", "creado_por", "tipo", "despacho_espera", "despacho_fecha", "solicitado_por"]
+              "motivo_perdida", "despachada", "creado_por", "tipo", "despacho_espera", "despacho_fecha", "solicitado_por", "prioridad"]
     q = dict(zip(campos, r))
     for k in campos:
         if q[k] is None and k not in ("cliente_id", "fecha_venta", "fecha_entrega", "anticipo", "despachada", "despacho_fecha"):
@@ -440,15 +445,16 @@ async def pasar_a_venta(request: Request, cot_id: int):
     except ValueError:
         raise HTTPException(status_code=400, detail="Escriba la fecha de entrega comprometida")
     anticipo = _num(d["anticipo"], "anticipo", positivo=False) if str(d.get("anticipo") or "").strip() else None
+    prioridad = d.get("prioridad") if d.get("prioridad") in PRIORIDADES else "media"
     conn, c = _conn()
     q = _cotizacion(c, cot_id)
     if q["estado"] != "abierta":
         conn.close()
         raise HTTPException(status_code=400, detail="Esta cotización ya no está abierta")
     c.execute("""UPDATE ventas_cotizaciones SET estado='venta', fecha_venta=CURRENT_DATE, fecha_entrega=%s, anticipo=%s, credito=%s,
-                 venta_nota=%s, forma_pago=COALESCE(NULLIF(%s, ''), forma_pago) WHERE id=%s""",
+                 venta_nota=%s, forma_pago=COALESCE(NULLIF(%s, ''), forma_pago), prioridad=%s WHERE id=%s""",
               (entrega, anticipo, bool(d.get("credito")), (d.get("venta_nota") or "").strip()[:300] or None,
-               (d.get("forma_pago") or "").strip()[:120], cot_id))
+               (d.get("forma_pago") or "").strip()[:120], prioridad, cot_id))
     conn.commit()
     maquinas = [f"{l['cantidad']} × {l['descripcion'][:60]}" for l in q["lineas"] if l["maquina_id"]]
     if maquinas:
@@ -456,8 +462,23 @@ async def pasar_a_venta(request: Request, cot_id: int):
         origen = "pedido" if q["tipo"] == "pedido" else "cotización"
         titulo = "Venta corregida para programar" if q["en_correccion"] else "Nueva venta para programar"
         avisar_roles(c, ["admin"], f"🧾 *{titulo}* · {origen} {q['numero']} · {cliente}\n"
-                     + "\n".join(maquinas) + f"\nLista en planta para: {entrega.strftime('%d/%m/%Y')}\n{URL_APP}/panel",
+                     + "\n".join(maquinas) + f"\nLista en planta para: {entrega.strftime('%d/%m/%Y')}"
+                     + f"\nPrioridad: {PRIORIDADES[prioridad]}\n{URL_APP}/panel",
                      excepto=request.session.get("username"))
+    conn.close()
+    return {"ok": True}
+
+
+@router.post("/ventas/cotizacion/{cot_id}/prioridad")
+async def cambiar_prioridad(request: Request, cot_id: int):
+    """Ventas cambia la prioridad de una venta ya confirmada (producción la ve en su panel)."""
+    _permitido(request)
+    d = await request.json()
+    if d.get("prioridad") not in PRIORIDADES:
+        raise HTTPException(status_code=400, detail="Escoja alta, media o baja")
+    conn, c = _conn()
+    c.execute("UPDATE ventas_cotizaciones SET prioridad=%s WHERE id=%s AND estado='venta'", (d["prioridad"], cot_id))
+    conn.commit()
     conn.close()
     return {"ok": True}
 
@@ -545,21 +566,37 @@ def imprimir_cotizacion(request: Request, cot_id: int):
 
 # ===================== Producción =====================
 
+def prioridad_ordenes(cursor):
+    """Prioridad de la venta de cada orden de producción que salió de una venta: {orden_id: 'alta'|'media'|'baja'}."""
+    try:
+        asegurar_schema_ventas(cursor)
+        cursor.execute("""SELECT l.orden_id, MIN(CASE COALESCE(q.prioridad, 'media') WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END)
+                          FROM ventas_lineas l JOIN ventas_cotizaciones q ON q.id = l.cotizacion_id
+                          WHERE l.orden_id IS NOT NULL GROUP BY l.orden_id""")
+        return {r[0]: ("alta", "media", "baja")[r[1]] for r in cursor.fetchall()}
+    except Exception as e:  # noqa: BLE001 — el panel de producción nunca debe caerse por ventas
+        print("Prioridad de órdenes:", e)
+        cursor.connection.rollback()
+        return {}
+
+
 def ventas_por_programar(cursor):
     """Para el panel de Paula: líneas de ventas confirmadas con máquina y sin orden todavía."""
     try:
         asegurar_schema_ventas(cursor)
         cursor.execute("""
-            SELECT l.id, q.id, q.numero, cl.nombre, cl.municipio, l.cantidad, l.descripcion, p.maquina_id, m.nombre, q.fecha_entrega
+            SELECT l.id, q.id, q.numero, cl.nombre, cl.municipio, l.cantidad, l.descripcion, p.maquina_id, m.nombre, q.fecha_entrega,
+                   COALESCE(q.prioridad, 'media')
             FROM ventas_lineas l JOIN ventas_cotizaciones q ON q.id = l.cotizacion_id
             JOIN ventas_productos p ON p.id = l.producto_id JOIN maquinas m ON m.id = p.maquina_id
             LEFT JOIN ventas_clientes cl ON cl.id = q.cliente_id
             WHERE q.estado = 'venta' AND q.despachada IS NULL AND l.orden_id IS NULL
-            ORDER BY q.fecha_entrega NULLS LAST, q.numero""")
+            ORDER BY CASE COALESCE(q.prioridad, 'media') WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END,
+                     q.fecha_entrega NULLS LAST, q.numero""")
         return [{"linea_id": r[0], "cot_id": r[1], "numero": r[2], "cliente": r[3] or "", "municipio": r[4] or "", "cantidad": r[5],
                  "descripcion": r[6], "maquina_id": r[7], "maquina": r[8],
                  "entrega": r[9].strftime("%d/%m/%Y") if r[9] else "",
-                 "atrasada": bool(r[9] and r[9] < date.today())} for r in cursor.fetchall()]
+                 "atrasada": bool(r[9] and r[9] < date.today()), "prioridad": r[10]} for r in cursor.fetchall()]
     except Exception as e:  # noqa: BLE001 — el panel de producción nunca debe caerse por ventas
         print("Ventas por programar:", e)
         cursor.connection.rollback()

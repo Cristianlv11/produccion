@@ -205,6 +205,8 @@ def panel(request: Request):
     # Pedidos de material al almacén y productos con receta (para el botón «Pedir materiales»)
     from routers.pedidos import resumen_pedidos
     pedidos = resumen_pedidos(c)
+    from routers.ventas import PRIORIDADES, prioridad_ordenes
+    prioridades = prioridad_ordenes(c)
     c.execute("SELECT DISTINCT m.nombre FROM recetas_lineas l JOIN maquinas m ON m.id = l.maquina_id")
     con_receta = {r[0] for r in c.fetchall()}
 
@@ -264,6 +266,7 @@ def panel(request: Request):
             "nota": o[5] or "",
             "omitidas": omitidas_por_orden.get(oid, []),
             "pedido": pedidos.get(oid),
+            "prioridad": prioridades.get(oid),
             "con_receta": o[1] in con_receta,
             "procesos": [
                 {"nombre": k, "actividades": v}
@@ -274,13 +277,17 @@ def panel(request: Request):
     from routers.ventas import ventas_por_programar
     por_programar = ventas_por_programar(c)
     conn.close()
+    # Abiertas primero y, entre ellas, las de ventas con prioridad alta; el resto sigue de la más nueva a la más vieja
+    rango = {"alta": 0, "media": 1, "baja": 2}
+    ordenes.sort(key=lambda o: (o["estado"] == "CERRADA", rango.get(o["prioridad"], 1) if o["estado"] != "CERRADA" else 0))
 
     return request.app.state.templates.TemplateResponse(
         request=request, name="panel.html", context={
         "request": request,
         "maquinas": maquinas,
         "ordenes": ordenes,
-        "ventas_por_programar": por_programar
+        "ventas_por_programar": por_programar,
+        "PRIORIDADES": PRIORIDADES
     })
 
 

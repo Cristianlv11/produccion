@@ -27,6 +27,10 @@
         {% if q.estado == 'venta' and q.despacho_espera == recogida and not q.despachada %} · 🏠 <b>La recoge el cliente en planta</b> (sin fecha){% endif %}
         {% if q.estado == 'venta' and q.anticipo %} · Anticipo {{ pesos(q.anticipo) }}{% endif %}
         {% if q.estado == 'venta' and q.credito %} · A crédito{% endif %}
+        {% if q.estado == 'venta' and not q.despachada %} · Prioridad:
+          <select id="selPrioridad" style="font:inherit; width:auto; display:inline-block; min-height:0; padding:2px 6px; border-radius:8px">
+            {% for k, n in prioridades.items() %}<option value="{{ k }}" {{ 'selected' if q.prioridad == k else '' }}>{{ n }}</option>{% endfor %}
+          </select>{% endif %}
       </p>
     </div>
     <div class="inv-acciones">
@@ -191,6 +195,9 @@
       {% for n, f in plazos.items() %}<button type="button" class="inv-btn suave plazo" data-fecha="{{ f }}" style="min-height:36px">{{ n }} días</button>{% endfor %}
     </div>
     <small style="color:var(--inv-gris)">Días hábiles. Maquinaria normal: 5. Proyectos: según materiales y producción. El despacho se acuerda aparte con el cliente.</small>
+    <label>Prioridad para producción<select id="vPrioridad">
+      {% for k, n in prioridades.items() %}<option value="{{ k }}" {{ 'selected' if (q.prioridad or 'media') == k else '' }}>{{ n }}</option>{% endfor %}
+    </select></label>
     <label>Forma de pago<input id="vPago" list="dlPago" value="{{ q.forma_pago }}"></label>
     <div class="fila2"><label>Anticipo recibido ($)<input id="vAnticipo" inputmode="decimal" value="{{ q.anticipo|int if q.anticipo else '' }}"></label>
       <label style="display:flex; gap:8px; align-items:center; margin-top:24px"><input type="checkbox" id="vCredito" style="width:22px;height:22px" {{ 'checked' if q.credito else '' }}> Tiene crédito</label></div>
@@ -243,6 +250,11 @@
     $('sError').textContent = '';
     const r = await post('solicitado', { solicitado_por: $('solicitadoLect').value });
     if (r.ok) { bSol.textContent = '✓ Guardado'; setTimeout(() => bSol.textContent = 'Guardar', 1500); } else $('sError').textContent = r.error;
+  };
+  const prio = $('selPrioridad');
+  if (prio) prio.onchange = async () => {
+    const r = await invPost('/ventas/cotizacion/' + COT + '/prioridad', { prioridad: prio.value });
+    if (!r.ok) alert(r.error);
   };
   document.querySelectorAll('.plazo').forEach(b => b.onclick = () => { $('vEntrega').value = b.dataset.fecha; });
   if (!{{ 'true' if abierta else 'false' }}) return;
@@ -371,7 +383,8 @@
   $('formVenta').addEventListener('submit', async e => {
     e.preventDefault();
     const r = await invPost('/ventas/cotizacion/' + cotId + '/venta', { fecha_entrega: $('vEntrega').value, forma_pago: $('vPago').value,
-      anticipo: $('vAnticipo').value ? String(numCo($('vAnticipo').value)) : '', credito: $('vCredito').checked, venta_nota: $('vNota').value });
+      anticipo: $('vAnticipo').value ? String(numCo($('vAnticipo').value)) : '', credito: $('vCredito').checked, venta_nota: $('vNota').value,
+      prioridad: $('vPrioridad').value });
     if (r.ok) location.href = '/ventas/cotizacion/' + cotId; else $('vError').textContent = r.error;
   });
 })();

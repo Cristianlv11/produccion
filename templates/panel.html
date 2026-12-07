@@ -2,13 +2,18 @@
 
 {% block content %}
 
+<style>
+  .prio { display:inline-block; font-size:.78rem; font-weight:700; padding:2px 8px; border-radius:999px; margin-right:4px; vertical-align:middle; }
+  .prio-alta { background:#fee2e2; color:#991b1b; } .prio-media { background:#fef3c7; color:#92400e; } .prio-baja { background:#f1f5f9; color:#475569; }
+</style>
 {% if ventas_por_programar %}
 <div class="card" style="border:2px solid #f59e0b;">
     <h3 style="margin-top:0;">🧾 Ventas por programar ({{ ventas_por_programar|length }})</h3>
-    <p style="color:var(--text-muted); margin:0 0 10px;">Ventas que Lina confirmó con el cliente. Con «Crear orden» se vuelve orden de producción con la nota de la venta; cuando la cierre, a Lina le llega el aviso para el despacho.</p>
+    <p style="color:var(--text-muted); margin:0 0 10px;">Ventas que Lina confirmó con el cliente, primero las de prioridad alta. Con «Crear orden» se vuelve orden de producción con la nota de la venta; cuando la cierre, a Lina le llega el aviso para el despacho.</p>
     {% for v in ventas_por_programar %}
     <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--border-color); flex-wrap:wrap;">
         <div>
+            <span class="prio prio-{{ v.prioridad }}">{{ PRIORIDADES[v.prioridad] }}</span>
             <b>{{ v.cantidad }} × {{ v.maquina }}</b> · Venta {{ v.numero }} · {{ v.cliente }}{% if v.municipio %} ({{ v.municipio }}){% endif %}
             <div style="color:var(--text-muted); font-size:.85rem;">{{ v.descripcion }}{% if v.entrega %} · Entrega comprometida:
                 <b style="color:{{ '#b91c1c' if v.atrasada else 'inherit' }}">{{ v.entrega }}</b>{% endif %}</div>
@@ -141,6 +146,7 @@ async function cambiarActividad(orden, actividad, accion, boton) {
     <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:15px; flex-wrap:wrap; gap:10px;">
         <div>
             <h3 style="margin:0; font-size:1.25rem;">
+                {% if o.prioridad %}<span class="prio prio-{{ o.prioridad }}" style="font-size:.8rem">{{ PRIORIDADES[o.prioridad] }}</span>{% endif %}
                 Orden {{o.id}} — {{o.producto}}{% if o.nota %} · {{ o.nota }}{% endif %}
                 <span style="color:var(--text-muted); font-weight:400; font-size:1rem;">({{o.cantidad}} uds)</span>
             </h3>
