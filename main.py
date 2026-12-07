@@ -182,6 +182,10 @@ async def proteger_rutas_administrativas(request: Request, call_next):
                 (path == "/seguimiento" and request.session.get("role") in ("seguimiento", "ventas"))
                 or (path in ("/terminados", "/produccion_en_proceso") and request.session.get("role") == "seguimiento"))):
             return await call_next(request)
+        # Bandeja de avisos: cada usuario ve los suyos
+        if ((path == "/avisos" or path.startswith("/avisos/")) and request.session.get("username")
+                and request.session.get("role") in ("inventario", "compras", "ventas", "seguimiento")):
+            return await call_next(request)
         # Perfil de compras (Karina): solo compras
         if ((path == "/compras" or path.startswith("/compras/")) and request.session.get("username")
                 and request.session.get("role") == "compras"):
@@ -259,6 +263,8 @@ from routers.seguimiento import router as seguimiento_router
 app.include_router(seguimiento_router)
 from routers.repetidos import router as repetidos_router
 app.include_router(repetidos_router)
+from routers.avisos import router as avisos_router
+app.include_router(avisos_router)
 app.include_router(excel_ops_router)
 app.include_router(auth_views_router)
 
@@ -438,6 +444,8 @@ def startup():
     asegurar_schema_terminados(c)
     from routers.repetidos import asegurar_schema_repetidos
     asegurar_schema_repetidos(c)
+    from routers.avisos import asegurar_schema_avisos
+    asegurar_schema_avisos(c)
 
     c.execute("""
     CREATE TABLE IF NOT EXISTS tickets(

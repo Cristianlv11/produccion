@@ -221,17 +221,19 @@ def avisos_app(desde: int = 0, payload: dict = Depends(leer_token_android)):
         c = conn.cursor()
         c.execute("SELECT to_regclass('avisos_app')")
         if not c.fetchone()[0]:
-            return {"ultimo": max(desde, 0), "avisos": []}
+            return {"ultimo": max(desde, 0), "avisos": [], "sin_leer": 0}
         uid = payload.get("user_id")
         c.execute("SELECT COALESCE(MAX(id), 0) FROM avisos_app WHERE user_id = %s", (uid,))
         ultimo = c.fetchone()[0]
+        from routers.avisos import sin_leer
+        n = sin_leer(c, uid)
         if desde <= 0 or desde > ultimo:
-            return {"ultimo": ultimo, "avisos": []}
+            return {"ultimo": ultimo, "avisos": [], "sin_leer": n}
         c.execute("""SELECT id, titulo, COALESCE(texto, ''), COALESCE(ruta, '') FROM avisos_app
                      WHERE user_id = %s AND id > %s AND creado > NOW() - INTERVAL '3 days' ORDER BY id LIMIT 20""",
                   (uid, desde))
         avisos = [{"id": r[0], "titulo": r[1], "texto": r[2], "ruta": r[3]} for r in c.fetchall()]
-        return {"ultimo": ultimo, "avisos": avisos}
+        return {"ultimo": ultimo, "avisos": avisos, "sin_leer": n}
     finally:
         conn.close()
 
@@ -563,6 +565,8 @@ def abrir_web_desde_app(request: Request, destino: str = "/inventario", payload:
     fila = c.fetchone()
     conn.close()
     permitidos = [m["destino"] for m in MODULOS_APP.get(fila[1] if fila else "", []) if m["tipo"] == "web"]
+    if permitidos:
+        permitidos.append("/avisos")  # la campanita de la app: cada usuario ve sus avisos
     if not fila or not permitidos:
         raise HTTPException(status_code=403, detail="Este usuario no tiene módulos web en la app")
     if not any(destino == d or destino.startswith(d.rstrip("/") + "/") for d in permitidos):

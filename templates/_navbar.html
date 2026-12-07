@@ -24,6 +24,7 @@
         {{ item("/inventario", "Inventario", ["/inventario"]) }}
         {{ item("/compras", "Compras", ["/compras"]) }}
         {{ item("/configuracion", "Configuración", ["/configuracion", "/admin_tools"]) }}
+        {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "inventario" %}
         {{ item("/inventario", "Materiales", none) }}
@@ -37,6 +38,7 @@
         {{ item("/inventario/repetidos", "Repetidos", none) }}
         {{ item("/inventario/recetas", "Recetas", none) }}
         {{ item("/compras", "Compras", ["/compras"]) }}
+        {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "ventas" %}
         {{ item("/ventas", "Cotizaciones y ventas", ["/ventas/cotizacion"]) }}
@@ -44,12 +46,14 @@
         {{ item("/ventas/proyeccion", "Proyección", none) }}
         {{ item("/ventas/precios", "Lista de precios", none) }}
         {{ item("/terminados", "Terminados", none) }}
+        {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "compras" %}
         {{ item("/compras/solicitudes", "Por comprar", none) }}
         {{ item("/compras/ordenes", "Órdenes de compra", ["/compras/ordenes"]) }}
         {{ item("/compras/proveedores", "Proveedores", none) }}
         {{ item("/inventario", "Inventario", ["/inventario"]) }}
+        {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "supervisor" %}
         <a href="/produccion_en_proceso">Producto en proceso</a>
@@ -61,6 +65,7 @@
         {{ item("/seguimiento", "Pedidos", none) }}
         {{ item("/terminados", "Terminados", none) }}
         {{ item("/produccion_en_proceso", "En proceso", none) }}
+        {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "operario" %}
         <a href="/registro_web">Registro Web</a>
@@ -69,3 +74,16 @@
         {% endif %}
     </nav>
 </header>
+{% if request and request.session.get("role") in ("admin", "inventario", "ventas", "compras", "seguimiento") %}
+<style>
+  .menu a[href="/avisos"] { position: relative; }
+  .avisos-n { background: #dc2626; color: #fff; border-radius: 999px; font-size: .7rem; font-weight: 700;
+              padding: 1px 6px; margin-left: -10px; align-self: center; }
+</style>
+<script>
+  fetch('/avisos/sin_leer').then(r => r.json()).then(d => {
+    if (!d.n) return;
+    document.querySelectorAll('.avisos-n').forEach(e => { e.textContent = d.n > 99 ? '99+' : d.n; e.hidden = false; });
+  }).catch(() => {});
+</script>
+{% endif %}

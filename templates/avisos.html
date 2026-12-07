@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block content %}
+<link rel="stylesheet" href="/static/inventario.css?v=20261130b">
+<style>
+  .avisos { display: grid; gap: 10px; max-width: 760px; }
+  .aviso { display: block; background: #fff; border: 1px solid var(--inv-borde); border-radius: 14px; padding: 12px 14px;
+           color: inherit; text-decoration: none; }
+  a.aviso:active { background: #f3f8f1; }
+  .aviso.nuevo { border-color: #86c27a; background: #f4fbf1; }
+  .aviso-top { display: flex; justify-content: space-between; gap: 10px; color: var(--inv-gris); font-size: .8rem; }
+  .aviso-top .marca { color: #2f6b2a; font-weight: 700; }
+  .aviso-titulo { font-weight: 700; line-height: 1.3; margin-top: 4px; }
+  .aviso-texto { color: #374151; font-size: .9rem; margin-top: 4px; white-space: pre-line; }
+  .aviso-ir { color: #2f6b2a; font-size: .85rem; font-weight: 600; margin-top: 6px; }
+</style>
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>🔔 Avisos</h1>
+      <p class="inv-sub">Los de las últimas dos semanas. Los nuevos salen en verde; toque uno para abrir la orden o el pedido.</p>
+    </div>
+  </div>
+  {% if not avisos %}<div class="vacio">No tiene avisos en las últimas dos semanas.</div>{% endif %}
+  <div class="avisos">
+    {% for a in avisos %}
+    {% if a.ruta %}<a class="aviso{% if a.nuevo %} nuevo{% endif %}" href="{{ a.ruta }}">{% else %}<div class="aviso{% if a.nuevo %} nuevo{% endif %}">{% endif %}
+      <div class="aviso-top"><span>{{ a.cuando }}</span>{% if a.nuevo %}<span class="marca">Nuevo</span>{% endif %}</div>
+      {% if a.titulo != "Total Agro" %}<div class="aviso-titulo">{{ a.titulo }}</div>{% endif %}
+      {% if a.texto %}<div class="{{ 'aviso-titulo' if a.titulo == 'Total Agro' else 'aviso-texto' }}">{{ a.texto }}</div>{% endif %}
+      {% if a.ruta %}<div class="aviso-ir">Abrir →</div>{% endif %}
+    {% if a.ruta %}</a>{% else %}</div>{% endif %}
+    {% endfor %}
+  </div>
+</div>
+<script>if (window.InventarioApp) document.body.classList.add('en-app');</script>
+{% endblock %}
