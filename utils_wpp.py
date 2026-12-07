@@ -114,8 +114,25 @@ def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None
     guardar_avisos_app([r[0] for r in filas], texto)
     for destino in destinos:
         threading.Thread(target=enviar_correo_background, args=(destino, asunto, texto), daemon=True).start()
-    for numero in sorted({n for n in (numero_whatsapp(r[2]) for r in filas) if n}):
+    numeros = {numero_whatsapp(r[2]) for r in filas}
+    # Por WhatsApp también: la jefatura (rol seguimiento) se entera de todo, y las copias de WHATSAPP_COPIAS por rol
+    try:
+        cursor.execute("""SELECT telefono FROM users WHERE COALESCE(activo, TRUE) AND role = 'seguimiento'
+                          AND username IS DISTINCT FROM %s""", (excepto,))
+        numeros |= {numero_whatsapp(r[0]) for r in cursor.fetchall()}
+    except Exception as e:  # noqa: BLE001
+        print("No se pudo leer la jefatura para WhatsApp:", e)
+    for rol in roles or []:
+        numeros |= {numero_whatsapp(n) for n in WHATSAPP_COPIAS.get(rol, [])}
+    for numero in sorted(n for n in numeros if n):
         threading.Thread(target=enviar_aviso_whatsapp, args=(numero, texto), daemon=True).start()
+
+
+# Personas sin usuario propio para ese rol que igual reciben sus avisos por WhatsApp
+WHATSAPP_COPIAS = {
+    "admin": ["573182173106"],   # Paula, supervisora de producción (los avisos de producción van al rol admin)
+    "ventas": ["573125455834"],  # Mauricio, ventas (sin usuario)
+}
 
 
 def numero_whatsapp(telefono) -> str:
