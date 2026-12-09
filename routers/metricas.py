@@ -1,3 +1,4 @@
+from auth import require_admin
 from collections import OrderedDict
 from datetime import date, datetime, time, timedelta
 from tempfile import gettempdir
@@ -433,7 +434,7 @@ def _crear_excel_metricas(cursor, filtro):
 @router.get("/metricas_operarios", response_class=HTMLResponse)
 @router.get("/metricas", response_class=HTMLResponse)
 def metricas_operarios(request: Request, semana: str = None):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
 
     actual = lunes_de(hoy_local())
@@ -480,7 +481,7 @@ def informes_gerenciales(request: Request):
 @router.get("/metricas/exportar_excel")
 @router.get("/exportar_excel")
 def exportar_metricas_excel(request: Request, periodo: str = "semanal", fecha: str = None):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
 
     filtro = _parsear_fecha_periodo(periodo, fecha)
@@ -499,7 +500,7 @@ def exportar_metricas_excel(request: Request, periodo: str = "semanal", fecha: s
 
 @router.get("/wip", response_class=HTMLResponse)
 def wip_cuellos_botella(request: Request):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
 
     conn = db()

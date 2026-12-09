@@ -164,6 +164,9 @@ def asegurar_schema_ventas(cursor):
 
 
 def _permitido(request: Request):
+    from auth import es_jefe_produccion
+    if es_jefe_produccion(request):
+        return
     if not (request.session.get("username") and request.session.get("role") in ROLES_VENTAS):
         raise HTTPException(status_code=401, detail="Debe iniciar sesión con un usuario de ventas")
 
@@ -619,7 +622,7 @@ def ventas_por_programar(cursor):
 @router.post("/ventas/linea/{linea_id}/orden")
 def crear_orden_de_venta(request: Request, linea_id: int):
     """Paula: vuelve una línea de venta en orden de producción (con la nota de la venta y el cliente)."""
-    if request.session.get("role") != "admin":
+    if request.session.get("role") not in ("admin", "jefe_produccion"):
         raise HTTPException(status_code=403, detail="Solo producción puede crear órdenes")
     conn, c = _conn()
     c.execute("""SELECT l.orden_id, l.cantidad, CASE WHEN NOT COALESCE(p.armado_opcional, FALSE) OR COALESCE(l.armada, FALSE)

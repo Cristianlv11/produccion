@@ -68,6 +68,7 @@
                                     <option value="inventario">Inventario (almacén)</option>
                                     <option value="compras">Compras</option>
                                     <option value="ventas">Ventas</option>
+                                    <option value="jefe_produccion">Jefe de producción (todo producción, sin configuración)</option>
                                     <option value="seguimiento">Seguimiento de pedidos (solo consulta)</option>
                                     <option value="jefe_tickets">Jefe de Tickets</option>
                                     <option value="admin">Admin</option>
@@ -159,6 +160,8 @@
                                     <span class="badge bg-danger">Admin</span>
                                 {% elif u[2] == 'jefe_tickets' %}
                                     <span class="badge bg-info text-dark">Jefe Tickets</span>
+                                {% elif u[2] == 'jefe_produccion' %}
+                                    <span class="badge bg-primary">Jefe de producción</span>
                                 {% elif u[2] == 'supervisor' %}
                                     <span class="badge bg-primary">Supervisor</span>
                                 {% elif u[2] == 'inventario' %}

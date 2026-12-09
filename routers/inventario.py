@@ -215,6 +215,9 @@ def asegurar_schema_inventario(cursor):
 
 
 def _permitido(request: Request):
+    from auth import es_jefe_produccion
+    if es_jefe_produccion(request):
+        return
     if not (request.session.get("username") and request.session.get("role") in ROLES_INVENTARIO):
         raise HTTPException(status_code=401, detail="Debe iniciar sesión con un usuario de inventario")
 

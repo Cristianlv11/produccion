@@ -11,8 +11,31 @@ def hash_password(password: str):
 def verify_password(plain_password: str, hashed_password: str):
     return pwd_context.verify(plain_password, hashed_password)
 
+# Jefe de producción (Paula): todo lo de producción, sin configuración, usuarios, precios ni compras
+_PROD_EXACTAS = {"/", "/panel", "/produccion_en_proceso", "/wip", "/terminados", "/metricas", "/metricas_operarios",
+                 "/informes_gerenciales", "/exportar_excel", "/crear_orden_web", "/sincronizar_ordenes_abiertas",
+                 "/bonos", "/avisos", "/laminas", "/inventario/pedidos/crear"}
+_PROD_PREFIJOS = ("/panel/", "/cerrar/", "/orden/", "/terminados/", "/metricas/", "/bonos/", "/avisos/", "/laminas/")
+
+
+def ruta_produccion(path: str, method: str = "GET") -> bool:
+    if path in _PROD_EXACTAS or path.startswith(_PROD_PREFIJOS):
+        return True
+    if path.startswith("/ventas/linea/") and path.endswith("/orden"):  # pasar una venta a producción
+        return True
+    # El inventario lo consulta, no lo modifica
+    return (path == "/inventario" or path.startswith("/inventario/")) and method in ("GET", "HEAD")
+
+
+def es_jefe_produccion(request: Request) -> bool:
+    return (bool(request.session.get("username")) and request.session.get("role") == "jefe_produccion"
+            and ruta_produccion(request.url.path, request.method))
+
+
 def require_admin(request: Request):
-    return bool(request.session.get("username")) and request.session.get("role") == "admin"
+    if not request.session.get("username"):
+        return False
+    return request.session.get("role") == "admin" or es_jefe_produccion(request)
 
 def require_operario(request: Request):
     return (

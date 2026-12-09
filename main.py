@@ -158,6 +158,9 @@ async def proteger_rutas_administrativas(request: Request, call_next):
     if not es_operario_ruta and not es_jefe_ruta:
         if request.session.get("username") and request.session.get("role") == "admin":
             return await call_next(request)
+        from auth import es_jefe_produccion
+        if es_jefe_produccion(request):
+            return await call_next(request)
         if (path in RUTAS_SUPERVISOR and request.session.get("username")
                 and request.session.get("role") == "supervisor"):
             return await call_next(request)
@@ -206,6 +209,10 @@ async def proteger_rutas_administrativas(request: Request, call_next):
     
     # Los jefes de tickets y admins siempre pueden acceder a las rutas de operarios que traten sobre tickets
     if es_operario_ruta and path.startswith("/tickets/") and es_jefe:
+        can_access = True
+
+    # Cualquier usuario con sesión puede cambiar su propia clave (admin y jefatura confirman la actual)
+    if path == "/cambiar_password" and request.session.get("username"):
         can_access = True
 
     if can_access:

@@ -26,6 +26,19 @@
         {{ item("/compras", "Compras", ["/compras"]) }}
         {{ item("/configuracion", "Configuración", ["/configuracion", "/admin_tools"]) }}
         {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
+        {{ item("/cambiar_password", "🔑 Mi clave", none) }}
+        <a href="/logout" class="menu-salir">Salir</a>
+        {% elif request and request.session.get("role") == "jefe_produccion" %}
+        {{ item("/", "Inicio", none) }}
+        {{ item("/panel", "Producción", none) }}
+        {{ item("/produccion_en_proceso", "En proceso", none) }}
+        {{ item("/terminados", "Terminados", none) }}
+        {{ item("/laminas", "Láminas", ["/laminas"]) }}
+        {{ item("/metricas_operarios", "Métricas", ["/metricas"]) }}
+        {{ item("/bonos", "Bonos", ["/bonos"]) }}
+        {{ item("/inventario", "Inventario", ["/inventario"]) }}
+        {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
+        {{ item("/cambiar_password", "🔑 Mi clave", none) }}
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "inventario" %}
         {{ item("/inventario", "Materiales", none) }}
@@ -77,7 +90,7 @@
         {% endif %}
     </nav>
 </header>
-{% if request and request.session.get("role") in ("admin", "inventario", "ventas", "compras", "seguimiento") %}
+{% if request and request.session.get("role") in ("admin", "jefe_produccion", "inventario", "ventas", "compras", "seguimiento") %}
 <style>
   .menu a[href="/avisos"] { position: relative; }
   .avisos-n { background: #dc2626; color: #fff; border-radius: 999px; font-size: .7rem; font-weight: 700;

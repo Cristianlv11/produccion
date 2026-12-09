@@ -1,3 +1,4 @@
+from auth import require_admin
 import json
 from fastapi import APIRouter, Request, Response, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -190,7 +191,7 @@ def obtener_bonos_mes(c, mes: int, anio: int):
 
 @router.get("/bonos", response_class=HTMLResponse)
 def bonos(request: Request):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
 
     hoy = datetime.now()
@@ -217,7 +218,7 @@ def bonos(request: Request):
 
 @router.get("/bonos/detalle", response_class=HTMLResponse)
 def detalle_bono(request: Request):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
 
     operario_id_str = request.query_params.get("operario_id")
@@ -257,7 +258,7 @@ def detalle_bono(request: Request):
 
 @router.post("/bonos/cerrar")
 def cerrar_mes(request: Request, mes: int = Query(...), anio: int = Query(...)):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
         
     conn = db()
@@ -295,7 +296,7 @@ def cerrar_mes(request: Request, mes: int = Query(...), anio: int = Query(...)):
 
 @router.post("/bonos/reabrir")
 def reabrir_mes(request: Request, mes: int = Query(...), anio: int = Query(...)):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
         
     conn = db()
@@ -319,7 +320,7 @@ def actualizar_estandar(
     mes: int = Form(...),
     anio: int = Form(...)
 ):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
         
     conn = db()
@@ -339,7 +340,7 @@ def actualizar_estandar(
 
 @router.get("/bonos/registros", response_class=HTMLResponse)
 def registros_crudos(request: Request, operario_id: int, actividad_id: int, mes: int, anio: int):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
         
     conn = db()
@@ -403,7 +404,7 @@ def editar_registro_crudo(
     mes: int = Form(...),
     anio: int = Form(...)
 ):
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
 
     conn = db()
@@ -436,7 +437,7 @@ def exportar_bonos(request: Request, mes: int, anio: int):
     import io
     from fastapi.responses import StreamingResponse
     
-    if not request.session.get("role") == "admin":
+    if not require_admin(request):
         return RedirectResponse("/admin", 303)
         
     conn = db()

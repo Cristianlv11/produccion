@@ -11,8 +11,8 @@ from database import db
 
 router = APIRouter()
 
-ROLES_EDITAR = ("admin",)
-ROLES_VER = ("admin", "ventas", "inventario", "seguimiento")
+ROLES_EDITAR = ("admin", "jefe_produccion")
+ROLES_VER = ("admin", "jefe_produccion", "ventas", "inventario", "seguimiento")
 CATEGORIAS = ["Máquina completa", "Base o plataforma", "Otra parte"]
 MOTIVOS_ENTRA = ["Terminado en producción", "Devuelto o sobrante", "Corrección del conteo"]
 MOTIVOS_SALE = ["Despachado o vendido", "Usado en otra máquina", "Corrección del conteo"]

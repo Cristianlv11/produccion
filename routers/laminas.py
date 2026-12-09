@@ -28,7 +28,7 @@ from routers.inventario import fmt
 router = APIRouter()
 
 TZ = ZoneInfo("America/Bogota")
-ROLES_LAMINAS = ("admin", "inventario", "supervisor")
+ROLES_LAMINAS = ("admin", "jefe_produccion", "inventario", "supervisor")
 MATERIALES = ["Acero inoxidable", "Acero carbón (cold rolled)", "Acero carbón (hot rolled)", "Galvanizado"]
 TIPOS = {"corte": "Corte láser", "plegado": "Plegado", "ensamble": "Se armó la máquina", "ajuste": "Ajuste de conteo"}
 COLUMNAS_EXCEL = ["Máquina", "Pieza", "Material", "Calibre", "Cantidad por máquina", "¿Se pliega? (Sí/No)",

@@ -13,7 +13,7 @@ from database import db
 router = APIRouter()
 
 TZ = timezone(timedelta(hours=-5))  # Colombia
-ROLES_CON_AVISOS = ("admin", "inventario", "compras", "ventas", "seguimiento")
+ROLES_CON_AVISOS = ("admin", "jefe_produccion", "inventario", "compras", "ventas", "seguimiento")
 
 
 def asegurar_schema_avisos(c):

@@ -888,7 +888,7 @@ def producto_en_proceso(cursor):
 @router.get("/produccion_en_proceso", response_class=HTMLResponse)
 def vista_en_proceso(request: Request):
     # Solo lectura: también lo consulta el perfil de seguimiento de pedidos (Nilton)
-    if request.session.get("role") not in ROLES_SUPERVISION + ("seguimiento",):
+    if request.session.get("role") not in ROLES_SUPERVISION + ("seguimiento", "jefe_produccion"):
         return RedirectResponse("/admin?next=produccion_en_proceso", 303)
     conn = db()
     c = conn.cursor()

@@ -20,7 +20,8 @@ DIAS_REVISION = 180
 def _solo_admin(request: Request):
     if "username" not in request.session:
         return RedirectResponse("/admin", 303)
-    if request.session.get("role") != "admin":
+    from auth import require_admin
+    if not require_admin(request):
         return RedirectResponse("/", 303)
     return None
 

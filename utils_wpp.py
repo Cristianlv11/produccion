@@ -99,6 +99,9 @@ def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None
     """Aviso por correo a los usuarios activos de esos roles (y/o a esos usuarios) que tengan correo. Nunca falla:
     si no hay correo o el servicio no responde, solo queda en el registro del servidor.
     El mensaje usa *negrita* de WhatsApp; la primera línea es el asunto."""
+    roles = list(roles or [])
+    if "admin" in roles:
+        roles.append("jefe_produccion")  # los avisos de producción le llegan también a la jefa de producción
     try:
         cursor.execute("""SELECT id, correo, telefono FROM users
                           WHERE COALESCE(activo, TRUE)
