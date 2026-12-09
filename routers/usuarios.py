@@ -256,7 +256,7 @@ def reset_password_usuario(request: Request, user_id: int):
         UPDATE users
         SET password = %s,
             debe_cambiar_password = TRUE
-        WHERE id = %s AND role = 'operario'
+        WHERE id = %s AND role IN ('operario', 'jefe_produccion')
         """,
         (hash_password(PASSWORD_TEMPORAL_DEFAULT), user_id),
     )

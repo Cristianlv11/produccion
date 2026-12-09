@@ -161,7 +161,7 @@ def login_android(request: Request, data: dict):
 
     # Supervisión (admin o supervisor) entra sin operario y usa la pantalla de cortes; inventario, compras y
     # ventas entran sin operario y la app les abre su parte de la web (ver /android/modulos)
-    es_supervision = role in ("admin", "supervisor", "inventario", "compras", "ventas", "seguimiento")
+    es_supervision = role in ("admin", "supervisor", "jefe_produccion", "inventario", "compras", "ventas", "seguimiento")
     if not es_supervision and (role != "operario" or not operario_id):
         raise HTTPException(status_code=403, detail="Este usuario no tiene operario asignado")
 
@@ -198,14 +198,17 @@ _ORDENES = {"clave": "ordenes", "titulo": "Órdenes de producción", "descripcio
             "icono": "📋", "tipo": "web", "destino": "/panel"}
 _TERMINADOS = {"clave": "terminados", "titulo": "Terminados en planta", "descripcion": "Máquinas, bases y plataformas ya fabricadas",
                "icono": "🏭", "tipo": "web", "destino": "/terminados"}
+_LAMINAS = {"clave": "laminas", "titulo": "Láminas", "descripcion": "Corte láser, plegado y qué falta por máquina",
+            "icono": "📄", "tipo": "web", "destino": "/laminas"}
 _SEGUIMIENTO = {"clave": "seguimiento", "titulo": "Seguimiento de pedidos", "descripcion": "Qué está en producción y qué falta por despachar",
                 "icono": "📦", "tipo": "web", "destino": "/seguimiento"}
 MODULOS_APP = {
     "operario": [{"clave": "registro", "titulo": "Mi registro", "descripcion": "Registrar mis actividades", "icono": "⏱️",
                   "tipo": "nativo", "destino": "registro"}],
-    "supervisor": [_PRODUCCION],
-    "admin": [_PRODUCCION, _ORDENES, _TERMINADOS, _INVENTARIO, _COMPRAS, _VENTAS],
-    "inventario": [_INVENTARIO, _COMPRAS, _TERMINADOS],
+    "supervisor": [_PRODUCCION, _LAMINAS],
+    "jefe_produccion": [_PRODUCCION, _ORDENES, _TERMINADOS, _LAMINAS, _INVENTARIO],
+    "admin": [_PRODUCCION, _ORDENES, _TERMINADOS, _LAMINAS, _INVENTARIO, _COMPRAS, _VENTAS],
+    "inventario": [_INVENTARIO, _COMPRAS, _TERMINADOS, _LAMINAS],
     "compras": [_COMPRAS],
     "ventas": [_VENTAS],
     "seguimiento": [_SEGUIMIENTO, _TERMINADOS],

@@ -29,7 +29,7 @@ def admin(request: Request):
 @limiter.limit("5/minute")
 def admin_post(request: Request, user: str = Form(...), password: str = Form(...)):
     if login_user(request, user, password):
-        if request.session.get("role") == "operario" and request.session.get("debe_cambiar_password"):
+        if request.session.get("role") in ("operario", "jefe_produccion") and request.session.get("debe_cambiar_password"):
             next_page = "/cambiar_password"
         else:
             next_page = request.query_params.get("next")

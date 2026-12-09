@@ -20,7 +20,7 @@ from routers.android import leer_token_android
 router = APIRouter()
 
 TZ = ZoneInfo("America/Bogota")
-ROLES_SUPERVISION = ("admin", "supervisor")
+ROLES_SUPERVISION = ("admin", "supervisor", "jefe_produccion")
 HORA_VALIDA = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 # Horario de planta: 6:00 a 15:50, desayuno 8:00-8:20 y almuerzo 12:00-13:00 = 510 min de trabajo
