@@ -9,6 +9,8 @@ Corte láser y plegado de piezas de lámina (pedido de Paula y Nilton, 9/12/2026
 4. Ensamble: «se armaron N máquinas» descuenta las piezas que lleva cada una.
 5. Qué falta: para N máquinas (por defecto, las órdenes abiertas) qué piezas faltan por cortar y por plegar.
 6. Láminas por máquina: cuántas láminas de cada tipo gasta una máquina (del Excel «costos lámina x producto»).
+7. Nesteos: los PDF de la láser (diseño, Andrés) por máquina y lámina. Llenan el catálogo de piezas y, al registrar un
+   corte, muestran el dibujo de la lámina con las piezas que deben salir para anotar las que salieron.
    Cada corte reparte sus láminas entre las máquinas; así se sabe, sin catálogo de piezas, si ya está cortado
    todo el inoxidable de una máquina o cuántas láminas faltan. «Se armaron N máquinas» también las descuenta.
 """
@@ -20,7 +22,7 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from database import db
 from routers.inventario import fmt
@@ -109,6 +111,47 @@ def asegurar_schema_laminas(cursor):
             creado TIMESTAMP DEFAULT NOW()
         )""")
     cursor.execute("ALTER TABLE lam_cortes ADD COLUMN IF NOT EXISTS tipo_id INTEGER REFERENCES lam_tipos(id) ON DELETE SET NULL")
+    # Nesteos de la láser (PDF de Andrés): cada nesteo es un archivo para una máquina y un tipo de lámina; trae sus hojas
+    # (láminas con dibujo) y cuántas piezas salen de cada una. De ahí sale el catálogo de piezas por máquina.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lam_nesteos(
+            id SERIAL PRIMARY KEY,
+            maquina_id INTEGER NOT NULL REFERENCES maquinas(id) ON DELETE CASCADE,
+            nombre TEXT NOT NULL,
+            grupo TEXT,
+            material TEXT,
+            tipo_id INTEGER REFERENCES lam_tipos(id) ON DELETE SET NULL,
+            maquinas_base NUMERIC,
+            activo BOOLEAN NOT NULL DEFAULT TRUE,
+            usuario TEXT,
+            creado TIMESTAMP DEFAULT NOW()
+        )""")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lam_hojas(
+            id SERIAL PRIMARY KEY,
+            nesteo_id INTEGER NOT NULL REFERENCES lam_nesteos(id) ON DELETE CASCADE,
+            orden INTEGER NOT NULL,
+            veces INTEGER NOT NULL DEFAULT 1,
+            medida TEXT,
+            imagen BYTEA
+        )""")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lam_hoja_piezas(
+            hoja_id INTEGER NOT NULL REFERENCES lam_hojas(id) ON DELETE CASCADE,
+            pieza_id INTEGER NOT NULL REFERENCES lam_piezas(id) ON DELETE CASCADE,
+            cantidad NUMERIC NOT NULL,
+            PRIMARY KEY (hoja_id, pieza_id)
+        )""")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lam_nesteo_piezas(
+            nesteo_id INTEGER NOT NULL REFERENCES lam_nesteos(id) ON DELETE CASCADE,
+            pieza_id INTEGER NOT NULL REFERENCES lam_piezas(id) ON DELETE CASCADE,
+            total NUMERIC NOT NULL,
+            PRIMARY KEY (nesteo_id, pieza_id)
+        )""")
+    cursor.execute("ALTER TABLE lam_piezas ADD COLUMN IF NOT EXISTS miniatura BYTEA")
+    cursor.execute("ALTER TABLE lam_piezas ADD COLUMN IF NOT EXISTS medida TEXT")
+    cursor.execute("ALTER TABLE lam_cortes ADD COLUMN IF NOT EXISTS hoja_id INTEGER REFERENCES lam_hojas(id) ON DELETE SET NULL")
 
 
 def nombre_tipo(texto) -> str:
@@ -202,11 +245,12 @@ def _maquinas(c):
 
 def _piezas(c):
     c.execute("""SELECT p.id, p.maquina_id, m.nombre, p.nombre, p.material, p.calibre, p.por_maquina, p.se_pliega,
-                        p.cortadas, p.plegadas, p.nota
+                        p.cortadas, p.plegadas, p.nota, p.medida, p.miniatura IS NOT NULL
                  FROM lam_piezas p JOIN maquinas m ON m.id = p.maquina_id
                  WHERE COALESCE(p.activo, TRUE) ORDER BY m.nombre, p.material NULLS LAST, p.calibre NULLS LAST, p.nombre""")
     return [{"id": r[0], "maquina_id": r[1], "maquina": r[2], "nombre": r[3], "material": r[4] or "", "calibre": r[5] or "",
-             "por_maquina": float(r[6]), "se_pliega": r[7], "cortadas": float(r[8]), "plegadas": float(r[9]), "nota": r[10] or ""}
+             "por_maquina": float(r[6]), "se_pliega": r[7], "cortadas": float(r[8]), "plegadas": float(r[9]), "nota": r[10] or "",
+             "medida": r[11] or "", "mini": r[12]}
             for r in c.fetchall()]
 
 
@@ -217,13 +261,16 @@ def _ordenes_abiertas(c):
 
 def _cortes(c, limite=60):
     c.execute("""SELECT k.id, k.fecha, k.material, k.calibre, k.laminas, k.maquina_ids, k.operario, k.nota, k.detallado,
-                        (SELECT COALESCE(SUM(cantidad), 0) FROM lam_movs WHERE corte_id = k.id), t.nombre
+                        (SELECT COALESCE(SUM(cantidad), 0) FROM lam_movs WHERE corte_id = k.id), t.nombre, k.hoja_id,
+                        n.nombre, h.orden, (SELECT COUNT(*) FROM lam_hojas WHERE nesteo_id = n.id)
                  FROM lam_cortes k LEFT JOIN lam_tipos t ON t.id = k.tipo_id
+                 LEFT JOIN lam_hojas h ON h.id = k.hoja_id LEFT JOIN lam_nesteos n ON n.id = h.nesteo_id
                  ORDER BY k.detallado, k.fecha DESC, k.id DESC LIMIT %s""", (limite,))
     cortes = [{"id": r[0], "fecha": r[1].isoformat(), "fecha_txt": r[1].strftime("%d/%m/%Y"), "material": r[2] or "",
                "calibre": r[3] or "", "laminas": float(r[4]) if r[4] is not None else None, "maquina_ids": list(r[5] or []),
                "operario": r[6] or "", "nota": r[7] or "", "detallado": r[8], "piezas": float(r[9]), "tipo": r[10] or "",
-               "reparto": {}} for r in c.fetchall()]
+               "reparto": {}, "hoja_id": r[11],
+               "hoja": (f"{r[12]} · hoja {r[13]} de {r[14]}" if r[14] and r[14] > 1 else r[12]) if r[11] else ""} for r in c.fetchall()]
     if cortes:
         c.execute("SELECT corte_id, maquina_id, SUM(laminas) FROM lam_movs_laminas WHERE corte_id = ANY(%s) GROUP BY 1, 2",
                   ([k["id"] for k in cortes],))
@@ -279,7 +326,7 @@ def _pagina(request: Request, vista: str):
     _permitido(request)
     conn, c = _conn()
     contexto = {"vista": vista, "maquinas": _maquinas(c), "piezas": _piezas(c), "ordenes": _ordenes_abiertas(c),
-                "consumo": _consumo(c), "tipos": _tipos(c),
+                "consumo": _consumo(c), "tipos": _tipos(c), "nesteos": _nesteos(c) if vista in ("corte", "nesteos") else [],
                 "cortes": _cortes(c) if vista in ("corte", "historial") else [], "movs": _movs(c) if vista == "historial" else [],
                 "hoy": datetime.now(TZ).date().isoformat()}
     conn.commit()
@@ -310,6 +357,11 @@ def ver_piezas(request: Request):
 @router.get("/laminas/consumo", response_class=HTMLResponse)
 def ver_consumo(request: Request):
     return _pagina(request, "consumo")
+
+
+@router.get("/laminas/nesteos", response_class=HTMLResponse)
+def ver_nesteos(request: Request):
+    return _pagina(request, "nesteos")
 
 
 @router.get("/laminas/historial", response_class=HTMLResponse)
@@ -412,20 +464,21 @@ async def guardar_corte(request: Request):
     if tipo_id and not d.get("material"):
         c.execute("SELECT nombre FROM lam_tipos WHERE id = %s", (tipo_id,))
         d["material"] = c.fetchone()[0]
+    hoja_id = int(d["hoja_id"]) if str(d.get("hoja_id") or "").isdigit() else None
     if d.get("id"):
         corte_id = int(d["id"])
         c.execute("""UPDATE lam_cortes SET fecha=%s, material=%s, calibre=%s, laminas=%s, maquina_ids=%s, operario=%s, nota=%s,
-                     tipo_id=%s WHERE id=%s RETURNING detallado""",
+                     tipo_id=%s, hoja_id=COALESCE(%s, hoja_id) WHERE id=%s RETURNING detallado""",
                   (fecha, _texto(d, "material", 120), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
-                   _texto(d, "nota", 200), tipo_id, corte_id))
+                   _texto(d, "nota", 200), tipo_id, hoja_id, corte_id))
         if not c.fetchone():
             conn.close()
             raise HTTPException(status_code=404, detail="Corte no encontrado")
     else:
-        c.execute("""INSERT INTO lam_cortes (fecha, material, calibre, laminas, maquina_ids, operario, nota, usuario, tipo_id)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        c.execute("""INSERT INTO lam_cortes (fecha, material, calibre, laminas, maquina_ids, operario, nota, usuario, tipo_id, hoja_id)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                   (fecha, _texto(d, "material", 120), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
-                   _texto(d, "nota", 200), usuario, tipo_id))
+                   _texto(d, "nota", 200), usuario, tipo_id, hoja_id))
         corte_id = c.fetchone()[0]
     # El reparto de láminas por máquina se reemplaza entero (al corregir el corte no se duplica)
     c.execute("DELETE FROM lam_movs_laminas WHERE corte_id = %s", (corte_id,))
@@ -774,3 +827,220 @@ async def importar_costos(request: Request, archivo: UploadFile = File(...)):
     conn.commit()
     conn.close()
     return {"ok": True, "maquinas": [x["maquina"]["nombre"] for x in resultado], "lineas": lineas, "errores": errores}
+
+
+# ===================== Nesteos de la láser =====================
+
+def tipo_de_material(material: str) -> str:
+    """«3 mm HR» → «Lámina 3 mm HR»; «CALIBRE 18 CR» → «Lámina 1.2 mm CR»; «SS430 CALIBRE 20 SATINADO» → «Lámina 0.85 mm inox 430»."""
+    m = str(material or "").upper().replace(",", ".")
+    esp = re.search(r"(\d+(?:\.\d+)?)\s*MM", m)
+    calibres = {"16": "1.5", "18": "1.2", "20": "0.85", "22": "0.7"}
+    cal = re.search(r"CALIBRE\s*(\d+)", m)
+    grosor = esp.group(1) if esp else calibres.get(cal.group(1)) if cal else None
+    if "304" in m or "430" in m or "INOX" in m or re.search(r"\bSS\b", m):
+        aleacion = "304" if "304" in m else "430"
+        return f"Lámina {grosor or '0.85'} mm inox {aleacion}"
+    acabado = "CR" if re.search(r"\bCR\b", m) else "HR" if re.search(r"\bHR\b", m) else ""
+    return nombre_tipo(" ".join(x for x in ("Lámina", f"{grosor} mm" if grosor else m.title(), acabado) if x))
+
+
+def _tipo_existente(c, nombre):
+    """El tipo de lámina que ya está en la app con ese nombre (o sin «HR», como «Lámina 9 mm»); si no, se crea."""
+    for candidato in (nombre, re.sub(r"\s+HR$", "", nombre)):
+        c.execute("SELECT id FROM lam_tipos WHERE LOWER(nombre) = LOWER(%s)", (nombre_tipo(candidato),))
+        f = c.fetchone()
+        if f:
+            return f[0]
+    return _tipo_id(c, nombre)
+
+
+def recalcular_piezas(c, pieza_ids=None, maquina_id=None):
+    """Cada pieza de nesteo lleva por máquina la suma de (total del nesteo / para cuántas máquinas es) de sus nesteos activos.
+    Los nesteos sin número de máquinas no suman (quedan «por confirmar»)."""
+    if pieza_ids is None:
+        c.execute("""SELECT DISTINCT np.pieza_id FROM lam_nesteo_piezas np JOIN lam_nesteos n ON n.id = np.nesteo_id
+                     WHERE n.maquina_id = %s""", (maquina_id,))
+        pieza_ids = [r[0] for r in c.fetchall()]
+    for pid in pieza_ids:
+        c.execute("""SELECT COUNT(*) FILTER (WHERE n.activo),
+                            COALESCE(SUM(np.total / n.maquinas_base) FILTER (WHERE n.activo AND n.maquinas_base > 0), 0)
+                     FROM lam_nesteo_piezas np JOIN lam_nesteos n ON n.id = np.nesteo_id WHERE np.pieza_id = %s""", (pid,))
+        activos, por = c.fetchone()
+        c.execute("UPDATE lam_piezas SET por_maquina = %s, activo = %s WHERE id = %s", (round(por, 4), activos > 0, pid))
+
+
+def importar_nesteo(c, maquina_id, datos_pdf, nombre, grupo=None, maquinas_base=None, tipo=None, usuario=None, activo=True):
+    """Carga (o reemplaza, si ya hay uno con el mismo nombre en esa máquina) un PDF de nesteo."""
+    from nesteo_pdf import base_sugerida, clave_pieza, leer_nesteo
+    try:
+        r = leer_nesteo(datos_pdf)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if maquinas_base is None:
+        maquinas_base = base_sugerida(r["partes"])
+    tipo_id = _tipo_existente(c, tipo or tipo_de_material(r["material"]))
+    c.execute("SELECT nombre FROM lam_tipos WHERE id = %s", (tipo_id,))
+    material = c.fetchone()[0]
+    c.execute("SELECT id FROM lam_nesteos WHERE maquina_id = %s AND LOWER(nombre) = LOWER(%s)", (maquina_id, nombre))
+    previos = [f[0] for f in c.fetchall()]
+    afectadas = set()
+    if previos:
+        c.execute("SELECT pieza_id FROM lam_nesteo_piezas WHERE nesteo_id = ANY(%s)", (previos,))
+        afectadas |= {f[0] for f in c.fetchall()}
+        c.execute("DELETE FROM lam_nesteos WHERE id = ANY(%s)", (previos,))
+    c.execute("""INSERT INTO lam_nesteos (maquina_id, nombre, grupo, material, tipo_id, maquinas_base, activo, usuario)
+                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+              (maquina_id, nombre[:160], grupo, r["material"], tipo_id, maquinas_base, activo, usuario))
+    nesteo_id = c.fetchone()[0]
+    # Las piezas de la máquina se reconocen por el nombre (sin espacios ni signos), así se reusan entre nesteos
+    c.execute("SELECT id, nombre FROM lam_piezas WHERE maquina_id = %s ORDER BY COALESCE(activo, TRUE) DESC, id", (maquina_id,))
+    existentes = {}
+    for pid, pnombre in c.fetchall():
+        existentes.setdefault(clave_pieza(pnombre), pid)
+    ids = {}
+    for k, p in r["partes"].items():
+        pid = existentes.get(k)
+        if pid:
+            c.execute("""UPDATE lam_piezas SET material = %s, medida = COALESCE(%s, medida), miniatura = COALESCE(%s, miniatura)
+                         WHERE id = %s""", (material, p["medida"] or None, p["miniatura"], pid))
+        else:
+            c.execute("""INSERT INTO lam_piezas (maquina_id, nombre, material, medida, miniatura, por_maquina, nota)
+                         VALUES (%s,%s,%s,%s,%s,0,%s) RETURNING id""",
+                      (maquina_id, p["nombre"][:120], material, p["medida"] or None, p["miniatura"], f"Nesteo: {nombre}"[:200]))
+            pid = c.fetchone()[0]
+            existentes[k] = pid
+        ids[k] = pid
+        c.execute("""INSERT INTO lam_nesteo_piezas (nesteo_id, pieza_id, total) VALUES (%s,%s,%s)
+                     ON CONFLICT (nesteo_id, pieza_id) DO UPDATE SET total = lam_nesteo_piezas.total + EXCLUDED.total""",
+                  (nesteo_id, pid, p["total"]))
+    for h in r["hojas"]:
+        c.execute("INSERT INTO lam_hojas (nesteo_id, orden, veces, medida, imagen) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                  (nesteo_id, h["orden"], h["veces"], h["medida"] or None, h["imagen"]))
+        hoja_id = c.fetchone()[0]
+        for k, cant in h["piezas"].items():
+            c.execute("""INSERT INTO lam_hoja_piezas (hoja_id, pieza_id, cantidad) VALUES (%s,%s,%s)
+                         ON CONFLICT (hoja_id, pieza_id) DO UPDATE SET cantidad = lam_hoja_piezas.cantidad + EXCLUDED.cantidad""",
+                      (hoja_id, ids[k], cant))
+    recalcular_piezas(c, sorted(afectadas | set(ids.values())))
+    return {"id": nesteo_id, "piezas": len(ids), "hojas": len(r["hojas"]), "laminas": sum(h["veces"] for h in r["hojas"]),
+            "tipo": material, "material_pdf": r["material"], "maquinas_base": maquinas_base}
+
+
+def _nesteos(c):
+    c.execute("""SELECT n.id, n.maquina_id, n.nombre, n.grupo, n.material, t.nombre, n.maquinas_base, n.activo
+                 FROM lam_nesteos n LEFT JOIN lam_tipos t ON t.id = n.tipo_id ORDER BY n.maquina_id, n.grupo NULLS FIRST, t.nombre, n.nombre""")
+    nesteos = [{"id": r[0], "maquina_id": r[1], "nombre": r[2], "grupo": r[3] or "", "material_pdf": r[4] or "", "tipo": r[5] or "",
+                "maquinas_base": float(r[6]) if r[6] is not None else None, "activo": r[7], "hojas": []} for r in c.fetchall()]
+    if not nesteos:
+        return []
+    por_id = {n["id"]: n for n in nesteos}
+    c.execute("SELECT id, nesteo_id, orden, veces, medida FROM lam_hojas WHERE nesteo_id = ANY(%s) ORDER BY nesteo_id, orden",
+              (list(por_id),))
+    hojas = {}
+    for hid, nid, orden, veces, medida in c.fetchall():
+        h = {"id": hid, "orden": orden, "veces": veces, "medida": medida or "", "piezas": []}
+        hojas[hid] = h
+        por_id[nid]["hojas"].append(h)
+    if hojas:
+        c.execute("""SELECT hp.hoja_id, p.id, p.nombre, p.medida, hp.cantidad, p.miniatura IS NOT NULL
+                     FROM lam_hoja_piezas hp JOIN lam_piezas p ON p.id = hp.pieza_id WHERE hp.hoja_id = ANY(%s)
+                     ORDER BY hp.hoja_id, hp.cantidad DESC, p.nombre""", (list(hojas),))
+        for hid, pid, pnombre, medida, cant, mini in c.fetchall():
+            hojas[hid]["piezas"].append({"pieza_id": pid, "nombre": pnombre, "medida": medida or "", "cantidad": float(cant), "mini": mini})
+    return nesteos
+
+
+def _numero_opcional(valor, campo):
+    if str(valor if valor is not None else "").strip() == "":
+        return None
+    return _num(valor, campo)
+
+
+@router.post("/laminas/nesteo")
+async def subir_nesteo(request: Request, archivo: UploadFile = File(...)):
+    _permitido(request)
+    form = await request.form()
+    maquina_id = int(form.get("maquina_id") or 0)
+    if not maquina_id:
+        raise HTTPException(status_code=400, detail="Escoja la máquina")
+    datos = await archivo.read()
+    if len(datos) > 40 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="El PDF pesa más de 40 MB")
+    nombre = re.sub(r"\.pdf$", "", (archivo.filename or "Nesteo").rsplit("/", 1)[-1].rsplit("\\", 1)[-1], flags=re.I).strip() or "Nesteo"
+    conn, c = _conn()
+    c.execute("SELECT 1 FROM maquinas WHERE id = %s", (maquina_id,))
+    if not c.fetchone():
+        conn.close()
+        raise HTTPException(status_code=400, detail="Esa máquina no existe")
+    try:
+        res = importar_nesteo(c, maquina_id, datos, nombre, (str(form.get("grupo") or "").strip()[:60] or None),
+                              _numero_opcional(form.get("maquinas_base"), "para cuántas máquinas"),
+                              (str(form.get("tipo") or "").strip() or None), request.session.get("username"))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True, **res}
+
+
+@router.post("/laminas/nesteo/{nesteo_id}")
+async def editar_nesteo(request: Request, nesteo_id: int):
+    """Para cuántas máquinas es, qué lámina, grupo (ej.: 2027) y si se usa."""
+    _permitido(request)
+    d = await request.json()
+    conn, c = _conn()
+    c.execute("SELECT maquina_id FROM lam_nesteos WHERE id = %s", (nesteo_id,))
+    f = c.fetchone()
+    if not f:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Nesteo no encontrado")
+    tipo_id = _tipo_id(c, d.get("tipo")) if str(d.get("tipo") or "").strip() else None
+    c.execute("""UPDATE lam_nesteos SET maquinas_base = %s, tipo_id = COALESCE(%s, tipo_id), grupo = %s, activo = %s WHERE id = %s""",
+              (_numero_opcional(d.get("maquinas_base"), "para cuántas máquinas"), tipo_id, _texto(d, "grupo", 60), bool(d.get("activo")), nesteo_id))
+    if tipo_id:
+        c.execute("""UPDATE lam_piezas SET material = (SELECT nombre FROM lam_tipos WHERE id = %s)
+                     WHERE id IN (SELECT pieza_id FROM lam_nesteo_piezas WHERE nesteo_id = %s)""", (tipo_id, nesteo_id))
+    recalcular_piezas(c, maquina_id=f[0])
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@router.post("/laminas/nesteo/{nesteo_id}/borrar")
+def borrar_nesteo(request: Request, nesteo_id: int):
+    """Quita el nesteo; sus piezas se quedan con su conteo (y salen del catálogo si ya no están en otro nesteo)."""
+    _permitido(request)
+    conn, c = _conn()
+    c.execute("SELECT pieza_id FROM lam_nesteo_piezas WHERE nesteo_id = %s", (nesteo_id,))
+    piezas = [f[0] for f in c.fetchall()]
+    c.execute("DELETE FROM lam_nesteos WHERE id = %s", (nesteo_id,))
+    recalcular_piezas(c, piezas)
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+def _png(datos):
+    if not datos:
+        raise HTTPException(status_code=404, detail="Sin imagen")
+    return Response(content=bytes(datos), media_type="image/png", headers={"Cache-Control": "private, max-age=604800"})
+
+
+@router.get("/laminas/hoja/{hoja_id}.png")
+def imagen_hoja(request: Request, hoja_id: int):
+    _permitido(request)
+    conn, c = _conn()
+    c.execute("SELECT imagen FROM lam_hojas WHERE id = %s", (hoja_id,))
+    f = c.fetchone()
+    conn.close()
+    return _png(f and f[0])
+
+
+@router.get("/laminas/pieza/{pieza_id}/miniatura.png")
+def miniatura_pieza(request: Request, pieza_id: int):
+    _permitido(request)
+    conn, c = _conn()
+    c.execute("SELECT miniatura FROM lam_piezas WHERE id = %s", (pieza_id,))
+    f = c.fetchone()
+    conn.close()
+    return _png(f and f[0])

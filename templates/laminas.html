@@ -31,11 +31,30 @@
                border-radius:12px; background:#fff; margin-bottom:8px; }
   .lam-corte.pendiente { border-color:#f59e0b; background:#fffbeb; }
   .lam-acciones { display:flex; gap:8px; flex-wrap:wrap; }
-  @media (max-width: 640px) { .lam-tabla .ocultar-cel { display:none; } }
+  .lam-mini { width:44px; height:44px; object-fit:contain; background:#fff; border:1px solid #e5e7eb; border-radius:8px; flex:none; }
+  .lam-pieza { display:flex; gap:10px; align-items:center; }
+  .lam-hojas { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px; margin-top:8px; }
+  .lam-hoja { border:2px solid #e5e7eb; border-radius:12px; padding:6px; background:#fff; cursor:pointer; text-align:left; font:inherit; }
+  .lam-hoja img { width:100%; aspect-ratio:2/1; object-fit:contain; display:block; background:#fff; }
+  .lam-hoja.elegida { border-color:#2e7d32; box-shadow:0 0 0 3px #c8e6c9; }
+  .lam-hoja small { color:#64748b; }
+  .lam-dibujo { width:100%; border:1px solid #e5e7eb; border-radius:10px; background:#fff; display:block; }
+  .lam-pasos { display:flex; flex-direction:column; gap:12px; }
+  .lam-sal { display:grid; grid-template-columns:1fr 70px 96px; gap:8px; align-items:center; padding:6px 8px; border:1px solid #f1f5f9; border-radius:10px; }
+  .lam-sal input { min-height:44px; font-size:1.1rem; text-align:center; }
+  .lam-sal small { display:block; color:#64748b; }
+  .lam-sal .esperado { text-align:center; color:#64748b; font-size:.85rem; }
+  .lam-sal.distinta { border-color:#f59e0b; background:#fffbeb; }
+  .lam-nest { display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; padding:10px 0; border-bottom:1px solid #f1f5f9; }
+  .lam-nest.inactivo { opacity:.55; }
+  .lam-aviso { color:#b45309; font-weight:600; }
+  #dlgHoja { width:min(980px, 96vw); }
+  @media (max-width: 640px) { .lam-tabla .ocultar-cel { display:none; } .lam-sal { grid-template-columns:1fr 84px; } .lam-sal .esperado { display:none; } }
 </style>
 
 {% set titulos = {"falta": ("📋", "¿Qué falta?"), "corte": ("🔥", "Corte láser"), "plegado": ("📐", "Plegado"),
-                  "piezas": ("🧩", "Piezas por máquina"), "consumo": ("📄", "Láminas por máquina"), "historial": ("🕑", "Historial")} %}
+                  "piezas": ("🧩", "Piezas por máquina"), "consumo": ("📄", "Láminas por máquina"), "nesteos": ("🗺️", "Nesteos"),
+                  "historial": ("🕑", "Historial")} %}
 <div class="inv">
   <div class="inv-cabeza">
     <div>
@@ -45,12 +64,16 @@
         {% elif vista == 'corte' %}Cada lámina que se corta en la láser. Las piezas se pueden anotar en el momento o después, con el reporte de la láser.
         {% elif vista == 'plegado' %}Lo que se pliega pasa de «cortadas» a «plegadas».
         {% elif vista == 'consumo' %}Cuántas láminas de cada tipo gasta una máquina y cuántas hay ya cortadas para ella. Se carga con el Excel de costos de lámina por producto.
-        {% elif vista == 'piezas' %}Las piezas de lámina de cada máquina. Se llenan una vez (a mano o con la plantilla de Excel) y aquí se corrige el conteo.
+        {% elif vista == 'piezas' %}Las piezas de lámina de cada máquina. Salen de los nesteos de la láser (o se llenan a mano o con la plantilla de Excel) y aquí se corrige el conteo.
+        {% elif vista == 'nesteos' %}Los PDF de nesteo de la láser de cada máquina: el dibujo de cada lámina y las piezas que salen. De aquí salen las piezas por máquina y el corte por hoja.
         {% else %}Todo lo que se ha registrado de cortes, plegados, ensambles y ajustes.{% endif %}
       </p>
     </div>
     <div class="inv-acciones">
-      {% if vista == 'corte' %}<button class="inv-btn primario" id="btnCorte">＋ Registrar corte</button>
+      {% if vista == 'corte' %}
+        {% if nesteos %}<button class="inv-btn primario" id="btnHoja">🗺️ Cortar una hoja del nesteo</button>{% endif %}
+        <button class="inv-btn {{ 'suave' if nesteos else 'primario' }}" id="btnCorte">＋ Otro corte</button>
+      {% elif vista == 'nesteos' %}<button class="inv-btn primario" id="btnNesteo">⬆️ Subir PDF de nesteo</button>
       {% elif vista == 'plegado' %}<button class="inv-btn primario" id="btnPlegado">＋ Registrar plegado</button>
       {% elif vista == 'consumo' %}
         <button class="inv-btn suave" id="btnSubirCostos">⬆️ Subir Excel de costos</button>
@@ -64,12 +87,12 @@
   </div>
 
   <nav class="lam-tabs" aria-label="Secciones de láminas">
-    {% for clave, href in [("falta", "/laminas"), ("corte", "/laminas/corte"), ("plegado", "/laminas/plegado"), ("consumo", "/laminas/consumo"), ("piezas", "/laminas/piezas"), ("historial", "/laminas/historial")] %}
+    {% for clave, href in [("falta", "/laminas"), ("corte", "/laminas/corte"), ("plegado", "/laminas/plegado"), ("consumo", "/laminas/consumo"), ("piezas", "/laminas/piezas"), ("nesteos", "/laminas/nesteos"), ("historial", "/laminas/historial")] %}
     <a href="{{ href }}" {% if vista == clave %}class="activo" aria-current="page"{% endif %}>{{ titulos[clave][0] }} {{ titulos[clave][1] }}</a>
     {% endfor %}
   </nav>
 
-  {% if not piezas and not consumo and vista != 'historial' %}
+  {% if not piezas and not consumo and vista not in ('historial', 'nesteos') %}
   <div class="inv-vacio" style="margin-bottom:16px">
     Todavía no hay láminas ni piezas registradas por máquina. Empiece en <a href="/laminas/consumo">📄 Láminas por máquina</a>
     (suba el Excel de costos de lámina por producto) o en <a href="/laminas/piezas">🧩 Piezas por máquina</a> (plantilla de piezas).
@@ -250,6 +273,80 @@
   </form>
 </dialog>
 
+<!-- Corte de una hoja del nesteo -->
+<dialog class="inv-dialog" id="dlgHoja">
+  <form method="dialog" id="formHoja" class="lam-pasos">
+    <h2 style="margin:0">🗺️ Cortar una hoja del nesteo</h2>
+    <div class="fila2">
+      <label>Máquina<select id="hMaquina"></select></label>
+      <label>Lámina<select id="hNesteo"></select></label>
+    </div>
+    <div>
+      <b>¿Qué hoja se cortó?</b> <small class="muted">(toque la que se cortó)</small>
+      <div class="lam-hojas" id="hHojas"></div>
+    </div>
+    <div id="hDetalle" style="display:none" class="lam-pasos">
+      <a id="hZoom" target="_blank" rel="noopener" title="Ver el dibujo grande"><img id="hDibujo" class="lam-dibujo" alt="Dibujo de la hoja"></a>
+      <div class="fila2">
+        <label>¿Cuántas láminas así se cortaron?<input id="hVeces" class="grande" inputmode="numeric" value="1"></label>
+        <label>Fecha<input type="date" id="hFecha" value="{{ hoy }}"></label>
+      </div>
+      <label>Operario de la láser<input id="hOperario" placeholder="Nombre"></label>
+      <div>
+        <b>Piezas que salieron</b> <small class="muted">— ya viene lo que dice el nesteo; corrija solo lo que salió distinto</small>
+        <div class="lam-sal" style="border:0; padding:2px 8px; color:#64748b; font-size:.8rem"><span>Pieza</span><span class="esperado">Nesteo</span><span style="text-align:center">Salieron</span></div>
+        <div class="lam-lineas" id="hPiezas" style="max-height:none"></div>
+      </div>
+      <label>Nota (opcional)<input id="hNota" placeholder="Ej.: 2 piezas salieron dañadas"></label>
+    </div>
+    <div class="error" id="hError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario" id="hGuardar" disabled>Guardar corte</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Subir nesteo -->
+<dialog class="inv-dialog" id="dlgSubirNesteo">
+  <form method="dialog" id="formSubirNesteo">
+    <h2>⬆️ Subir PDF de nesteo</h2>
+    <p class="sub">El PDF que saca el programa de la láser («Nesting Info»). Si ya hay uno con el mismo nombre en esa máquina, se reemplaza.</p>
+    <label>Máquina<select id="nMaquina" required></select></label>
+    <div class="fila2">
+      <label>¿Para cuántas máquinas es el nesteo?<input id="nBase" inputmode="decimal" placeholder="Vacío: se deduce de los Q.n"></label>
+      <label>Grupo (opcional)<input id="nGrupo" placeholder="Ej.: 2027"></label>
+    </div>
+    <label>Lámina <small class="muted">(vacío: se toma del PDF)</small><input id="nTipo" list="dlTipos" autocomplete="off" placeholder="Ej.: Lámina 3 mm HR"></label>
+    <input type="file" id="nArchivo" accept=".pdf,application/pdf" multiple required>
+    <div class="error" id="nError"></div>
+    <div id="nResultado" class="sub"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cerrar</button>
+      <button type="submit" class="inv-btn primario" id="nBoton">Subir</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Editar nesteo -->
+<dialog class="inv-dialog" id="dlgNesteo">
+  <form method="dialog" id="formNesteo">
+    <h2 id="eNTitulo">Nesteo</h2>
+    <div class="fila2">
+      <label>¿Para cuántas máquinas es?<input id="eNBase" inputmode="decimal" placeholder="Por confirmar"></label>
+      <label>Grupo<input id="eNGrupo" placeholder="Ej.: 2027"></label>
+    </div>
+    <label>Lámina<input id="eNTipo" list="dlTipos" autocomplete="off"></label>
+    <label style="display:flex; gap:8px; align-items:center"><input type="checkbox" id="eNActivo" style="width:22px;height:22px"> Se usa (si no, sus piezas no cuentan en lo que lleva la máquina)</label>
+    <div class="error" id="eNError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" id="eNBorrar">🗑️ Quitar</button>
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -259,6 +356,8 @@
   const ORDENES = {{ ordenes|tojson }};
   const CORTES = {{ cortes|tojson }};
   const CONSUMO = {{ consumo|tojson }};
+  const NESTEOS = {{ nesteos|tojson }};
+  const mini = p => p.mini ? '<img class="lam-mini" loading="lazy" alt="" src="/laminas/pieza/' + (p.pieza_id || p.id) + '/miniatura.png">' : '';
   const nombreMaq = Object.fromEntries(MAQ.map(m => [m.id, m.nombre]));
   const n = v => (Math.round(v * 1000) / 1000).toLocaleString('es-CO');
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -386,7 +485,7 @@
     CORTES.forEach(k => {
       const d = document.createElement('div'); d.className = 'lam-corte' + (k.detallado ? '' : ' pendiente');
       d.innerHTML = '<div><b>' + k.fecha_txt + ' · ' + esc(k.tipo || [k.material, k.calibre && 'cal. ' + k.calibre].filter(Boolean).join(' · ') || 'Lámina') +
-        (k.laminas ? ' · ' + n(k.laminas) + ' lámina(s)' : '') + '</b><br><small>Para: ' + esc(k.maquina_ids.map(i => nombreMaq[i] + (k.reparto[i] != null ? ' (' + n(k.reparto[i]) + ')' : '')).join(', ')) +
+        (k.laminas ? ' · ' + n(k.laminas) + ' lámina(s)' : '') + '</b>' + (k.hoja ? '<br><small>🗺️ ' + esc(k.hoja) + '</small>' : '') + '<br><small>Para: ' + esc(k.maquina_ids.map(i => nombreMaq[i] + (k.reparto[i] != null ? ' (' + n(k.reparto[i]) + ')' : '')).join(', ')) +
         (k.operario ? ' · ' + esc(k.operario) : '') + (k.nota ? ' · ' + esc(k.nota) : '') + '</small><br>' +
         (k.detallado ? '<small class="lam-ok">✔ ' + (k.piezas ? n(k.piezas) + ' piezas anotadas' : 'Láminas repartidas') + '</small>' : '<small class="lam-falta">⏳ Falta anotar las láminas o las piezas</small>') + '</div>' +
         '<div class="lam-acciones"><button class="inv-btn ' + (k.detallado ? 'suave' : 'primario') + '" type="button">' + (k.detallado ? '✏️ Corregir / ＋ piezas' : '✏️ Completar') + '</button>' +
@@ -464,7 +563,8 @@
       d.innerHTML = '<div class="lam-maq-cab"><h2>' + esc(m.nombre) + ' <small class="muted" style="font-weight:400">· ' + porMaquina[m.id].length + ' piezas</small></h2>' +
         '<div class="lam-acciones"><button class="inv-btn suave" type="button">＋ Pieza</button><button class="inv-btn suave" type="button">🔧 Se armaron máquinas</button></div></div>' +
         '<div style="overflow-x:auto"><table class="lam-tabla"><thead><tr><th>Pieza</th><th>Lámina</th><th class="num">Por máquina</th><th class="num">Cortadas</th><th class="num">Plegadas</th><th></th></tr></thead><tbody>' +
-        porMaquina[m.id].map(p => '<tr><td>' + esc(p.nombre) + (p.se_pliega ? '' : ' <span class="lam-chip">no se pliega</span>') + (p.nota ? '<br><small class="muted">' + esc(p.nota) + '</small>' : '') + '</td>' +
+        porMaquina[m.id].map(p => '<tr><td><div class="lam-pieza">' + mini(p) + '<div>' + esc(p.nombre) + (p.se_pliega ? '' : ' <span class="lam-chip">no se pliega</span>') +
+          (p.medida ? '<br><small class="muted">' + esc(p.medida) + ' mm</small>' : '') + (p.nota ? '<br><small class="muted">' + esc(p.nota) + '</small>' : '') + '</div></div></td>' +
           '<td>' + esc(lamina(p)) + '</td><td class="num">' + n(p.por_maquina) + '</td><td class="num' + (p.cortadas < 0 ? ' rojo' : '') + '">' + n(p.cortadas) + '</td>' +
           '<td class="num' + (p.plegadas < 0 ? ' rojo' : '') + '">' + (p.se_pliega ? n(p.plegadas) : '—') + '</td>' +
           '<td><button class="inv-btn suave editar" type="button" data-id="' + p.id + '" aria-label="Editar" style="min-height:36px; padding:0 10px">✏️</button></td></tr>').join('') +
@@ -542,6 +642,122 @@
     if (!CONSUMO.length) cont.innerHTML = '';
   }
 
+  // ---------- Corte de una hoja del nesteo ----------
+  const nesteosDe = {};
+  NESTEOS.filter(x => x.activo).forEach(x => (nesteosDe[x.maquina_id] = nesteosDe[x.maquina_id] || []).push(x));
+  const nombreNesteo = x => (x.tipo || x.material_pdf) + (x.grupo ? ' · ' + x.grupo : '') + (x.nombre ? ' — ' + x.nombre : '');
+  let hojaActual = null;
+  function hojasDeNesteo() {
+    const x = NESTEOS.find(y => y.id == $('hNesteo').value);
+    hojaActual = null; $('hDetalle').style.display = 'none'; $('hGuardar').disabled = true;
+    $('hHojas').innerHTML = !x ? '' : x.hojas.map(h => '<button type="button" class="lam-hoja" data-id="' + h.id + '"><img loading="lazy" alt="Hoja ' + h.orden + '" src="/laminas/hoja/' + h.id + '.png">' +
+      '<b>Hoja ' + h.orden + (x.hojas.length > 1 ? ' de ' + x.hojas.length : '') + '</b><br><small>' + h.piezas.length + ' pieza(s) · ' + n(h.piezas.reduce((a, p) => a + p.cantidad, 0)) + ' en total' +
+      (h.veces > 1 ? ' · el nesteo la corta ' + h.veces + ' veces' : '') + '</small></button>').join('');
+    $('hHojas').querySelectorAll('.lam-hoja').forEach(b => b.onclick = () => elegirHoja(x, x.hojas.find(h => h.id == b.dataset.id), b));
+    if (x && x.hojas.length === 1) elegirHoja(x, x.hojas[0], $('hHojas').querySelector('.lam-hoja'));
+  }
+  function nesteosDeMaquina() {
+    const lista = nesteosDe[$('hMaquina').value] || [];
+    $('hNesteo').innerHTML = lista.map(x => '<option value="' + x.id + '">' + esc(nombreNesteo(x)) + '</option>').join('');
+    hojasDeNesteo();
+  }
+  function pintarSalida() {
+    const veces = Number(String($('hVeces').value).replace(',', '.')) || 0;
+    $('hPiezas').querySelectorAll('.lam-sal').forEach(f => {
+      const esperado = Number(f.dataset.cant) * veces, i = f.querySelector('input');
+      f.querySelector('.esperado').textContent = n(esperado);
+      if (!i.dataset.tocado) i.value = esperado || '';
+      f.classList.toggle('distinta', i.value !== '' && Number(String(i.value).replace(',', '.')) !== esperado);
+    });
+  }
+  function elegirHoja(x, h, boton) {
+    hojaActual = { nesteo: x, hoja: h };
+    $('hHojas').querySelectorAll('.lam-hoja').forEach(b => b.classList.toggle('elegida', b === boton));
+    $('hDibujo').src = '/laminas/hoja/' + h.id + '.png'; $('hZoom').href = $('hDibujo').src;
+    $('hVeces').value = 1;
+    $('hPiezas').innerHTML = h.piezas.map(p => '<div class="lam-sal" data-cant="' + p.cantidad + '"><span class="lam-pieza">' + mini(p) + '<span><b>' + esc(p.nombre) + '</b>' +
+      (p.medida ? '<small>' + esc(p.medida) + ' mm</small>' : '') + '</span></span><span class="esperado"></span><input inputmode="numeric" data-id="' + p.pieza_id + '" aria-label="Salieron de ' + esc(p.nombre) + '"></div>').join('');
+    $('hPiezas').querySelectorAll('input').forEach(i => i.addEventListener('input', () => { i.dataset.tocado = 1; pintarSalida(); }));
+    pintarSalida();
+    $('hDetalle').style.display = ''; $('hGuardar').disabled = false; $('hError').textContent = '';
+    boton && boton.scrollIntoView({ block: 'nearest' });
+  }
+  function abrirHoja() {
+    const maqs = MAQ.filter(m => nesteosDe[m.id]);
+    $('hMaquina').innerHTML = maqs.map(m => '<option value="' + m.id + '">' + esc(m.nombre) + '</option>').join('');
+    $('hError').textContent = ''; nesteosDeMaquina(); $('dlgHoja').showModal();
+  }
+  $('hMaquina').addEventListener('change', nesteosDeMaquina);
+  $('hNesteo').addEventListener('change', hojasDeNesteo);
+  $('hVeces').addEventListener('input', pintarSalida);
+  $('formHoja').addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!hojaActual) { $('hError').textContent = 'Toque la hoja que se cortó'; return; }
+    const { nesteo: x, hoja: h } = hojaActual, mid = x.maquina_id;
+    const veces = $('hVeces').value;
+    $('hGuardar').disabled = true;
+    const r = await post('/laminas/corte', { fecha: $('hFecha').value, operario: $('hOperario').value, tipo: x.tipo, hoja_id: h.id,
+      nota: $('hNota').value,
+      maquina_ids: [mid], reparto: { [mid]: veces },
+      piezas: [...$('hPiezas').querySelectorAll('input')].map(i => ({ pieza_id: i.dataset.id, cantidad: i.value })) });
+    $('hGuardar').disabled = false;
+    if (r.ok) location.reload(); else $('hError').textContent = r.error;
+  });
+
+  // ---------- Nesteos ----------
+  let nesteoActual = null;
+  function abrirNesteo(x) {
+    nesteoActual = x; $('eNTitulo').textContent = x.nombre; $('eNBase').value = x.maquinas_base ?? ''; $('eNGrupo').value = x.grupo;
+    $('eNTipo').value = x.tipo; $('eNActivo').checked = x.activo; $('eNError').textContent = ''; $('dlgNesteo').showModal();
+  }
+  $('formNesteo').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await post('/laminas/nesteo/' + nesteoActual.id, { maquinas_base: $('eNBase').value, grupo: $('eNGrupo').value, tipo: $('eNTipo').value, activo: $('eNActivo').checked });
+    if (r.ok) location.reload(); else $('eNError').textContent = r.error;
+  });
+  $('eNBorrar').onclick = async () => {
+    if (!confirm('¿Quitar el nesteo «' + nesteoActual.nombre + '»? Las piezas ya cortadas conservan su conteo.')) return;
+    const r = await post('/laminas/nesteo/' + nesteoActual.id + '/borrar', {});
+    if (r.ok) location.reload(); else $('eNError').textContent = r.error;
+  };
+  $('formSubirNesteo').addEventListener('submit', async e => {
+    e.preventDefault();
+    const archivos = [...$('nArchivo').files]; if (!archivos.length) return;
+    $('nBoton').disabled = true; $('nError').textContent = ''; $('nResultado').innerHTML = '';
+    for (const f of archivos) {
+      const fd = new FormData();
+      fd.append('archivo', f); fd.append('maquina_id', $('nMaquina').value); fd.append('maquinas_base', $('nBase').value);
+      fd.append('grupo', $('nGrupo').value); fd.append('tipo', $('nTipo').value);
+      $('nResultado').innerHTML += '<div>⏳ ' + esc(f.name) + '…</div>';
+      const r = await fetch('/laminas/nesteo', { method: 'POST', body: fd });
+      let j = {}; try { j = await r.json(); } catch (x) {}
+      $('nResultado').lastChild.innerHTML = r.ok ? '✔ ' + esc(f.name) + ': ' + j.hojas + ' hoja(s), ' + j.piezas + ' piezas · ' + esc(j.tipo) + ' · ' + (j.maquinas_base ? 'para ' + j.maquinas_base + ' máquina(s)' : '⚠️ falta para cuántas máquinas es')
+        : '<span class="error">✖ ' + esc(f.name) + ': ' + esc(j.detail || 'no se pudo subir') + '</span>';
+    }
+    $('nBoton').disabled = false;
+    $('nResultado').innerHTML += '<a href="/laminas/nesteos">Ver los nesteos</a>';
+  });
+  function vistaNesteos() {
+    const cont = $('contenido');
+    if (!NESTEOS.length) { cont.innerHTML = '<div class="inv-vacio">Todavía no hay nesteos. Suba los PDF de la láser con «⬆️ Subir PDF de nesteo».</div>'; return; }
+    MAQ.filter(m => NESTEOS.some(x => x.maquina_id === m.id)).forEach(m => {
+      const lista = NESTEOS.filter(x => x.maquina_id === m.id);
+      const d = document.createElement('section'); d.className = 'lam-maq';
+      d.innerHTML = '<div class="lam-maq-cab"><h2>' + esc(m.nombre) + ' <small class="muted" style="font-weight:400">· ' + lista.length + ' nesteo(s)</small></h2></div>' +
+        lista.map(x => '<div class="lam-nest' + (x.activo ? '' : ' inactivo') + '"><div><b>' + esc(x.tipo || x.material_pdf) + '</b>' + (x.grupo ? ' <span class="lam-chip">' + esc(x.grupo) + '</span>' : '') +
+          (x.activo ? '' : ' <span class="lam-chip">no se usa</span>') + '<br><small>' + esc(x.nombre) + ' · ' + x.hojas.length + ' hoja(s), ' + x.hojas.reduce((a, h) => a + h.veces, 0) + ' lámina(s) · ' +
+          (x.maquinas_base ? 'para ' + n(x.maquinas_base) + ' máquina(s)' : '<span class="lam-aviso">⚠️ falta para cuántas máquinas es</span>') + '</small>' +
+          '<details><summary style="cursor:pointer; color:#2e7d32; font-weight:600; padding:4px 0">Ver hojas y piezas</summary><div class="lam-hojas">' +
+          x.hojas.map(h => '<a class="lam-hoja" href="/laminas/hoja/' + h.id + '.png" target="_blank" rel="noopener"><img loading="lazy" alt="" src="/laminas/hoja/' + h.id + '.png"><b>Hoja ' + h.orden +
+            (h.veces > 1 ? ' (×' + h.veces + ')' : '') + '</b><br><small>' + h.piezas.map(p => n(p.cantidad) + ' × ' + esc(p.nombre)).join('<br>') + '</small></a>').join('') +
+          '</div></details></div><button class="inv-btn suave editar" type="button" data-id="' + x.id + '" aria-label="Editar" style="min-height:40px; padding:0 12px">✏️</button></div>').join('');
+      d.querySelectorAll('.editar').forEach(b => b.onclick = () => abrirNesteo(NESTEOS.find(x => x.id == b.dataset.id)));
+      cont.appendChild(d);
+    });
+  }
+
+  if (VISTA === 'nesteos') { vistaNesteos(); $('btnNesteo').onclick = () => { $('nMaquina').innerHTML = opcionesMaq(true); $('nResultado').innerHTML = ''; $('nError').textContent = ''; $('dlgSubirNesteo').showModal(); }; }
+  if (VISTA === 'corte' && $('btnHoja')) $('btnHoja').onclick = abrirHoja;
   if (VISTA === 'consumo') { vistaConsumo(); $('btnConsumo').onclick = () => abrirConsumo(null, maqsActivas[0] && maqsActivas[0].id);
     $('btnSubirCostos').onclick = () => { $('xResultado').textContent = ''; $('xError').textContent = ''; $('dlgCostos').showModal(); }; }
   if (VISTA === 'falta') vistaFalta();
