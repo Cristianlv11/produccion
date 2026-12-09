@@ -35,7 +35,7 @@
 </style>
 
 {% set titulos = {"falta": ("📋", "¿Qué falta?"), "corte": ("🔥", "Corte láser"), "plegado": ("📐", "Plegado"),
-                  "piezas": ("🧩", "Piezas por máquina"), "historial": ("🕑", "Historial")} %}
+                  "piezas": ("🧩", "Piezas por máquina"), "consumo": ("📄", "Láminas por máquina"), "historial": ("🕑", "Historial")} %}
 <div class="inv">
   <div class="inv-cabeza">
     <div>
@@ -44,6 +44,7 @@
         {% if vista == 'falta' %}Para cuántas máquinas alcanza lo cortado y plegado, y qué falta. Por defecto se usan las órdenes abiertas; puede cambiar el número.
         {% elif vista == 'corte' %}Cada lámina que se corta en la láser. Las piezas se pueden anotar en el momento o después, con el reporte de la láser.
         {% elif vista == 'plegado' %}Lo que se pliega pasa de «cortadas» a «plegadas».
+        {% elif vista == 'consumo' %}Cuántas láminas de cada tipo gasta una máquina y cuántas hay ya cortadas para ella. Se carga con el Excel de costos de lámina por producto.
         {% elif vista == 'piezas' %}Las piezas de lámina de cada máquina. Se llenan una vez (a mano o con la plantilla de Excel) y aquí se corrige el conteo.
         {% else %}Todo lo que se ha registrado de cortes, plegados, ensambles y ajustes.{% endif %}
       </p>
@@ -51,6 +52,9 @@
     <div class="inv-acciones">
       {% if vista == 'corte' %}<button class="inv-btn primario" id="btnCorte">＋ Registrar corte</button>
       {% elif vista == 'plegado' %}<button class="inv-btn primario" id="btnPlegado">＋ Registrar plegado</button>
+      {% elif vista == 'consumo' %}
+        <button class="inv-btn suave" id="btnSubirCostos">⬆️ Subir Excel de costos</button>
+        <button class="inv-btn primario" id="btnConsumo">＋ Lámina a una máquina</button>
       {% elif vista == 'piezas' %}
         <a class="inv-btn suave" href="/laminas/plantilla.xlsx">⬇️ Plantilla de Excel</a>
         <button class="inv-btn suave" id="btnSubir">⬆️ Subir Excel</button>
@@ -60,15 +64,15 @@
   </div>
 
   <nav class="lam-tabs" aria-label="Secciones de láminas">
-    {% for clave, href in [("falta", "/laminas"), ("corte", "/laminas/corte"), ("plegado", "/laminas/plegado"), ("piezas", "/laminas/piezas"), ("historial", "/laminas/historial")] %}
+    {% for clave, href in [("falta", "/laminas"), ("corte", "/laminas/corte"), ("plegado", "/laminas/plegado"), ("consumo", "/laminas/consumo"), ("piezas", "/laminas/piezas"), ("historial", "/laminas/historial")] %}
     <a href="{{ href }}" {% if vista == clave %}class="activo" aria-current="page"{% endif %}>{{ titulos[clave][0] }} {{ titulos[clave][1] }}</a>
     {% endfor %}
   </nav>
 
-  {% if not piezas and vista != 'historial' %}
+  {% if not piezas and not consumo and vista != 'historial' %}
   <div class="inv-vacio" style="margin-bottom:16px">
-    Todavía no hay piezas de lámina en el catálogo. Empiece en <a href="/laminas/piezas">🧩 Piezas por máquina</a>:
-    descargue la plantilla de Excel, llénela con las piezas de cada máquina y súbala.
+    Todavía no hay láminas ni piezas registradas por máquina. Empiece en <a href="/laminas/consumo">📄 Láminas por máquina</a>
+    (suba el Excel de costos de lámina por producto) o en <a href="/laminas/piezas">🧩 Piezas por máquina</a> (plantilla de piezas).
   </div>
   {% endif %}
 
@@ -97,6 +101,7 @@
   {% endif %}
 </div>
 
+<datalist id="dlTipos">{% for t in tipos %}<option value="{{ t.nombre }}">{% endfor %}</datalist>
 <datalist id="dlMateriales">{% for m in materiales %}<option value="{{ m }}">{% endfor %}</datalist>
 
 <!-- Corte -->
@@ -107,15 +112,13 @@
       <label>Fecha<input type="date" id="kFecha" value="{{ hoy }}"></label>
       <label>Operario de la láser<input id="kOperario" placeholder="Nombre"></label>
     </div>
-    <div class="fila2">
-      <label>Material<input id="kMaterial" list="dlMateriales" placeholder="Acero inoxidable"></label>
-      <label>Calibre<input id="kCalibre" placeholder="Ej.: 16"></label>
-    </div>
-    <label>¿Cuántas láminas?<input id="kLaminas" inputmode="decimal" placeholder="Ej.: 1"></label>
+    <label>¿Qué lámina se cortó?<input id="kTipo" list="dlTipos" placeholder="Ej.: Lámina 0.85 mm inox 430" autocomplete="off"></label>
     <label style="margin-bottom:4px">¿Para qué máquinas salió el corte?</label>
     <div class="lam-checks" id="kMaquinas"></div>
+    <h3 style="margin:14px 0 2px; font-size:1rem">¿Cuántas láminas para cada máquina?</h3>
+    <p class="sub" style="margin:0 0 4px">Si una lámina se repartió entre dos máquinas, escriba la parte de cada una (ej.: 0,5 y 0,5).</p>
+    <div class="lam-lineas" id="kReparto"></div>
     <h3 style="margin:14px 0 2px; font-size:1rem">Piezas que salieron <small style="font-weight:400; color:#64748b">(opcional: se pueden anotar después)</small></h3>
-    <label style="display:flex; gap:8px; align-items:center; font-weight:500"><input type="checkbox" id="kTodas" style="width:20px;height:20px"> Ver también piezas de otro material o calibre</label>
     <p class="sub" id="kYa" style="margin:4px 0"></p>
     <div class="lam-lineas" id="kPiezas"></div>
     <label>Nota (opcional)<input id="kNota"></label>
@@ -183,7 +186,7 @@
   <form method="dialog" id="formEnsamble">
     <h2>🔧 Se armaron máquinas</h2>
     <p class="sub" id="eMaquina"></p>
-    <p class="sub">Salen del conteo las piezas que lleva cada máquina (de «plegadas», o de «cortadas» si no se pliegan).</p>
+    <p class="sub">Salen del conteo las piezas que lleva cada máquina (de «plegadas», o de «cortadas» si no se pliegan) y las láminas que gasta.</p>
     <div class="fila2">
       <label>¿Cuántas máquinas?<input id="eCant" class="grande" inputmode="numeric" value="1"></label>
       <label>Fecha<input type="date" id="eFecha" value="{{ hoy }}"></label>
@@ -192,6 +195,41 @@
     <div class="botones">
       <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
       <button type="submit" class="inv-btn primario">Descontar piezas</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Lámina de una máquina -->
+<dialog class="inv-dialog" id="dlgConsumo">
+  <form method="dialog" id="formConsumo">
+    <h2 id="cTitulo">📄 Lámina de una máquina</h2>
+    <label>Máquina<select id="cMaquina"></select></label>
+    <label>Lámina<input id="cTipo" list="dlTipos" required placeholder="Ej.: Lámina 0.85 mm inox 430" autocomplete="off"></label>
+    <label>¿Cuántas láminas gasta UNA máquina?<input id="cPor" inputmode="decimal" placeholder="Ej.: 0,165 (0 para quitarla)"></label>
+    <div id="cConteo">
+      <label>Cortadas que hay hoy para esta máquina (en láminas)<input id="cCortadas" inputmode="decimal"></label>
+      <p class="sub" style="margin-top:0">Si contó lo que hay cortado, escríbalo aquí: queda como ajuste.</p>
+    </div>
+    <div class="error" id="cError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Subir Excel de costos -->
+<dialog class="inv-dialog" id="dlgCostos">
+  <form method="dialog" id="formCostos">
+    <h2>⬆️ Subir Excel de costos de lámina</h2>
+    <p class="sub">El Excel «costos lámina x producto»: una hoja por máquina con el bloque «Referencia de lámina». Se toma cuántas láminas
+      gasta cada unidad. Lo que venga del Excel reemplaza lo del Excel anterior; lo que se puso a mano se respeta.</p>
+    <input type="file" id="xArchivo" accept=".xlsx" required>
+    <div class="error" id="xError"></div>
+    <div id="xResultado" class="sub"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cerrar</button>
+      <button type="submit" class="inv-btn primario" id="xBoton">Subir</button>
     </div>
   </form>
 </dialog>
@@ -220,8 +258,9 @@
   const PIEZAS = {{ piezas|tojson }};
   const ORDENES = {{ ordenes|tojson }};
   const CORTES = {{ cortes|tojson }};
+  const CONSUMO = {{ consumo|tojson }};
   const nombreMaq = Object.fromEntries(MAQ.map(m => [m.id, m.nombre]));
-  const n = v => (Math.round(v * 100) / 100).toLocaleString('es-CO');
+  const n = v => (Math.round(v * 1000) / 1000).toLocaleString('es-CO');
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const lamina = p => [p.material, p.calibre && 'cal. ' + p.calibre].filter(Boolean).join(' · ');
   const clave = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -233,6 +272,9 @@
   const porMaquina = {};
   PIEZAS.forEach(p => (porMaquina[p.maquina_id] = porMaquina[p.maquina_id] || []).push(p));
   const maqsConPiezas = MAQ.filter(m => porMaquina[m.id]);
+  const consumoDe = {};
+  CONSUMO.forEach(k => (consumoDe[k.maquina_id] = consumoDe[k.maquina_id] || []).push(k));
+  const maqsActivas = MAQ.filter(m => porMaquina[m.id] || consumoDe[m.id]);
   const opcionesMaq = (todas, elegida) => (todas ? MAQ : maqsConPiezas).map(m => '<option value="' + m.id + '"' + (m.id == elegida ? ' selected' : '') + '>' + esc(m.nombre) + '</option>').join('');
 
   // ---------- ¿Qué falta? ----------
@@ -244,7 +286,13 @@
   }
   function pintarMaquinaFalta(caja, m) {
     const cant = Number(caja.querySelector('.lam-n input').value) || 0;
-    const ps = porMaquina[m.id];
+    const ks = (consumoDe[m.id] || []).filter(k => k.por_maquina > 0);
+    let faltanLam = [];
+    caja.querySelector('.lam-lams').innerHTML = !ks.length ? '' : '<table class="lam-tabla"><thead><tr><th>Lámina</th><th class="num">Necesita</th><th class="num">Cortadas</th><th class="num">Falta cortar</th></tr></thead><tbody>' +
+      ks.map(k => { const nec = k.por_maquina * cant, f = Math.max(0, nec - k.cortadas); if (f > 0.0001) faltanLam.push(esc(k.tipo) + ' (' + n(f) + ')');
+        return '<tr><td>' + esc(k.tipo) + '</td><td class="num">' + n(nec) + '</td><td class="num">' + n(k.cortadas) + '</td><td class="num ' + (f > 0.0001 ? 'rojo' : 'verde') + '">' + (f > 0.0001 ? n(f) : '✔') + '</td></tr>'; }).join('') + '</tbody></table>';
+    caja.querySelector('.lam-res-lam').innerHTML = !cant ? '<span class="muted">Escriba para cuántas máquinas.</span>' : !ks.length ? '' : (faltanLam.length ? '<span class="lam-falta">📄 Faltan láminas por cortar: ' + faltanLam.join(' · ') + '</span>' : '<span class="lam-ok">✔ Todas las láminas cortadas para ' + cant + '</span>');
+    const ps = porMaquina[m.id] || [];
     const grupos = {}; let plegar = 0;
     const filas = ps.map(p => {
       const f = faltante(p, cant);
@@ -256,21 +304,23 @@
         '<td class="num ' + (f.plegar ? 'rojo' : 'verde') + '">' + (p.se_pliega ? (f.plegar ? n(f.plegar) : '✔') : '—') + '</td></tr>';
     }).join('');
     const faltaCorte = Object.keys(grupos);
-    caja.querySelector('.lam-resumen').innerHTML = !cant ? '<span class="muted">Escriba para cuántas máquinas.</span>' :
+    caja.querySelector('.lam-piezas-t').style.display = ps.length ? '' : 'none';
+    caja.querySelector('.lam-res-pie').innerHTML = !cant || !ps.length ? '' :
       (faltaCorte.length ? '<span class="lam-falta">✂️ Falta cortar: ' + faltaCorte.map(g => esc(g) + ' (' + n(grupos[g]) + ' piezas)').join(' · ') + '</span>'
                          : '<span class="lam-ok">✔ Corte completo para ' + cant + '</span>') +
       '<br>' + (plegar ? '<span class="lam-falta">📐 Faltan ' + n(plegar) + ' piezas por plegar</span>' : '<span class="lam-ok">✔ Plegado completo</span>');
-    caja.querySelector('tbody').innerHTML = filas;
+    caja.querySelector('.lam-piezas-t tbody').innerHTML = filas;
   }
   function vistaFalta() {
     const cont = $('contenido');
-    const conOrdenes = maqsConPiezas.filter(m => ORDENES[m.id]);
-    const sin = maqsConPiezas.filter(m => !ORDENES[m.id]);
+    const conOrdenes = maqsActivas.filter(m => ORDENES[m.id]);
+    const sin = maqsActivas.filter(m => !ORDENES[m.id]);
     const caja = (m, cant) => {
       const d = document.createElement('section'); d.className = 'lam-maq';
       d.innerHTML = '<div class="lam-maq-cab"><h2>' + esc(m.nombre) + '</h2><label class="lam-n">Para <input inputmode="numeric" value="' + cant + '"> máquina(s)' +
         (ORDENES[m.id] ? ' <small class="muted" style="font-weight:400">(' + ORDENES[m.id] + ' en órdenes abiertas)</small>' : '') + '</label></div>' +
-        '<div class="lam-resumen"></div><div style="overflow-x:auto"><table class="lam-tabla"><thead><tr><th>Pieza</th><th class="num ocultar-cel">Necesita</th>' +
+        '<div class="lam-resumen"><span class="lam-res-lam"></span><br><span class="lam-res-pie"></span></div><div class="lam-lams" style="overflow-x:auto; margin-bottom:10px"></div>' +
+        '<div class="lam-piezas-t" style="overflow-x:auto"><table class="lam-tabla"><thead><tr><th>Pieza</th><th class="num ocultar-cel">Necesita</th>' +
         '<th class="num ocultar-cel">Cortadas</th><th class="num ocultar-cel">Plegadas</th><th class="num">Falta cortar</th><th class="num">Falta plegar</th></tr></thead><tbody></tbody></table></div>';
       d.querySelector('.lam-n input').addEventListener('input', () => pintarMaquinaFalta(d, m));
       cont.appendChild(d); pintarMaquinaFalta(d, m);
@@ -288,37 +338,46 @@
   let corteId = null;
   function piezasCorte() {
     const ids = [...$('kMaquinas').querySelectorAll('input:checked')].map(i => Number(i.value));
-    const mat = clave($('kMaterial').value), cal = clave($('kCalibre').value), todas = $('kTodas').checked;
-    const ps = PIEZAS.filter(p => ids.includes(p.maquina_id) &&
-      (todas || ((!mat || clave(p.material) === mat || !p.material) && (!cal || clave(p.calibre) === cal || !p.calibre))));
+    // Reparto de láminas: una casilla por máquina marcada (se conserva lo escrito)
+    const antes = {};
+    [...$('kReparto').querySelectorAll('input')].forEach(i => { antes[i.dataset.maq] = i.value; });
+    const tipo = clave($('kTipo').value);
+    $('kReparto').innerHTML = !ids.length ? '<p class="sub">Marque primero las máquinas.</p>' : ids.map(mid => {
+      const k = (consumoDe[mid] || []).find(x => clave(x.tipo) === tipo);
+      const ayuda = k && k.por_maquina ? 'gasta ' + n(k.por_maquina) + ' por máquina · ya hay ' + n(k.cortadas) + ' cortadas' : (tipo ? 'esta máquina no tiene registrada esa lámina' : '');
+      return '<div class="lam-linea"><span><b>' + esc(nombreMaq[mid]) + '</b><small>' + esc(ayuda) + '</small></span><input inputmode="decimal" placeholder="0" data-maq="' + mid +
+        '" value="' + esc(antes[mid] ?? (ids.length === 1 && $('kReparto').dataset.total ? $('kReparto').dataset.total : '')) + '"></div>';
+    }).join('');
+    const ps = PIEZAS.filter(p => ids.includes(p.maquina_id));
     const previas = {};
     [...$('kPiezas').querySelectorAll('input')].forEach(i => { if (i.value) previas[i.dataset.id] = i.value; });
-    $('kPiezas').innerHTML = !ids.length ? '<p class="sub">Marque primero las máquinas.</p>' : !ps.length ?
-      '<p class="sub">No hay piezas de esas máquinas con ese material y calibre. Marque «Ver también…» o revise el catálogo.</p>' :
+    $('kPiezas').innerHTML = !ids.length ? '' : !ps.length ? '<p class="sub">Esas máquinas todavía no tienen piezas en el catálogo.</p>' :
       ps.map(p => '<div class="lam-linea"><span><b>' + esc(p.nombre) + '</b><small>' + esc(nombreMaq[p.maquina_id]) + ' · ' + esc(lamina(p) || 'sin material') +
         ' · hay ' + n(p.cortadas) + ' cortadas</small></span><input inputmode="decimal" placeholder="0" data-id="' + p.id + '" value="' + esc(previas[p.id] || '') + '"></div>').join('');
   }
   function abrirCorte(k) {
     corteId = k ? k.id : null;
-    $('corteTitulo').textContent = k ? (k.detallado ? '🔥 Agregar piezas al corte' : '🔥 Anotar piezas del corte') : '🔥 Registrar corte';
-    $('kFecha').value = k ? k.fecha : '{{ hoy }}'; $('kOperario').value = k ? k.operario : ''; $('kMaterial').value = k ? k.material : '';
-    $('kCalibre').value = k ? k.calibre : ''; $('kLaminas').value = k && k.laminas != null ? k.laminas : ''; $('kNota').value = k ? k.nota : '';
-    $('kTodas').checked = false; $('kError').textContent = '';
+    $('corteTitulo').textContent = k ? '🔥 Corte del ' + k.fecha_txt : '🔥 Registrar corte';
+    $('kFecha').value = k ? k.fecha : '{{ hoy }}'; $('kOperario').value = k ? k.operario : ''; $('kTipo').value = k ? (k.tipo || k.material) : '';
+    $('kNota').value = k ? k.nota : ''; $('kError').textContent = '';
     $('kYa').textContent = k && k.piezas ? 'Ya se anotaron ' + n(k.piezas) + ' piezas de este corte; lo que escriba ahora se suma.' : '';
-    $('kMaquinas').innerHTML = maqsConPiezas.concat(MAQ.filter(m => !porMaquina[m.id] && k && k.maquina_ids.includes(m.id)))
-      .map(m => '<label><input type="checkbox" value="' + m.id + '"' + (k && k.maquina_ids.includes(m.id) ? ' checked' : '') + '> ' + esc(m.nombre) + '</label>').join('')
-      || '<span class="sub">Primero agregue piezas al catálogo.</span>';
-    $('kPiezas').innerHTML = '';
-    piezasCorte(); $('dlgCorte').showModal();
+    const ids = k ? k.maquina_ids : [];
+    $('kMaquinas').innerHTML = maqsActivas.concat(MAQ.filter(m => !maqsActivas.includes(m) && ids.includes(m.id)))
+      .map(m => '<label><input type="checkbox" value="' + m.id + '"' + (ids.includes(m.id) ? ' checked' : '') + '> ' + esc(m.nombre) + '</label>').join('')
+      || '<span class="sub">Primero registre las láminas o las piezas de las máquinas.</span>';
+    $('kReparto').innerHTML = ''; $('kPiezas').innerHTML = '';
+    piezasCorte();
+    if (k) [...$('kReparto').querySelectorAll('input')].forEach(i => { const v = k.reparto[i.dataset.maq]; if (v != null) i.value = v; });
+    $('dlgCorte').showModal();
   }
-  ['kMaterial', 'kCalibre'].forEach(id => $(id).addEventListener('input', piezasCorte));
-  $('kTodas').addEventListener('change', piezasCorte);
+  $('kTipo').addEventListener('input', piezasCorte);
   $('kMaquinas').addEventListener('change', piezasCorte);
   $('formCorte').addEventListener('submit', async e => {
     e.preventDefault();
-    const r = await post('/laminas/corte', { id: corteId, fecha: $('kFecha').value, operario: $('kOperario').value, material: $('kMaterial').value,
-      calibre: $('kCalibre').value, laminas: $('kLaminas').value, nota: $('kNota').value,
-      maquina_ids: [...$('kMaquinas').querySelectorAll('input:checked')].map(i => i.value),
+    const reparto = {};
+    [...$('kReparto').querySelectorAll('input')].forEach(i => { reparto[i.dataset.maq] = i.value; });
+    const r = await post('/laminas/corte', { id: corteId, fecha: $('kFecha').value, operario: $('kOperario').value, tipo: $('kTipo').value,
+      nota: $('kNota').value, reparto, maquina_ids: [...$('kMaquinas').querySelectorAll('input:checked')].map(i => i.value),
       piezas: [...$('kPiezas').querySelectorAll('input')].map(i => ({ pieza_id: i.dataset.id, cantidad: i.value })) });
     if (r.ok) location.reload(); else $('kError').textContent = r.error;
   });
@@ -326,11 +385,11 @@
     const l = $('listaCortes');
     CORTES.forEach(k => {
       const d = document.createElement('div'); d.className = 'lam-corte' + (k.detallado ? '' : ' pendiente');
-      d.innerHTML = '<div><b>' + k.fecha_txt + ' · ' + esc([k.material, k.calibre && 'cal. ' + k.calibre].filter(Boolean).join(' · ') || 'Lámina') +
-        (k.laminas ? ' · ' + n(k.laminas) + ' lámina(s)' : '') + '</b><br><small>Para: ' + esc(k.maquina_ids.map(i => nombreMaq[i]).join(', ')) +
+      d.innerHTML = '<div><b>' + k.fecha_txt + ' · ' + esc(k.tipo || [k.material, k.calibre && 'cal. ' + k.calibre].filter(Boolean).join(' · ') || 'Lámina') +
+        (k.laminas ? ' · ' + n(k.laminas) + ' lámina(s)' : '') + '</b><br><small>Para: ' + esc(k.maquina_ids.map(i => nombreMaq[i] + (k.reparto[i] != null ? ' (' + n(k.reparto[i]) + ')' : '')).join(', ')) +
         (k.operario ? ' · ' + esc(k.operario) : '') + (k.nota ? ' · ' + esc(k.nota) : '') + '</small><br>' +
-        (k.detallado ? '<small class="lam-ok">✔ ' + n(k.piezas) + ' piezas anotadas</small>' : '<small class="lam-falta">⏳ Falta anotar las piezas</small>') + '</div>' +
-        '<div class="lam-acciones"><button class="inv-btn ' + (k.detallado ? 'suave' : 'primario') + '" type="button">' + (k.detallado ? '＋ Piezas' : '✏️ Anotar piezas') + '</button>' +
+        (k.detallado ? '<small class="lam-ok">✔ ' + (k.piezas ? n(k.piezas) + ' piezas anotadas' : 'Láminas repartidas') + '</small>' : '<small class="lam-falta">⏳ Falta anotar las láminas o las piezas</small>') + '</div>' +
+        '<div class="lam-acciones"><button class="inv-btn ' + (k.detallado ? 'suave' : 'primario') + '" type="button">' + (k.detallado ? '✏️ Corregir / ＋ piezas' : '✏️ Completar') + '</button>' +
         (k.detallado ? '' : '<button class="inv-btn suave" type="button" aria-label="Borrar">🗑️</button>') + '</div>';
       const b = d.querySelectorAll('button');
       b[0].onclick = () => abrirCorte(k);
@@ -431,6 +490,60 @@
       '<br><a href="/laminas/piezas">Ver las piezas</a>';
   });
 
+  // ---------- Láminas por máquina ----------
+  let consumoActual = null;
+  function abrirConsumo(k, mid) {
+    consumoActual = k;
+    $('cMaquina').innerHTML = opcionesMaq(true, k ? k.maquina_id : mid); $('cMaquina').disabled = !!k;
+    $('cTipo').value = k ? k.tipo : ''; $('cTipo').readOnly = !!k; $('cPor').value = k ? k.por_maquina : '';
+    $('cCortadas').value = k ? k.cortadas : ''; $('cConteo').style.display = k ? '' : 'none'; $('cError').textContent = '';
+    $('dlgConsumo').showModal();
+  }
+  $('formConsumo').addEventListener('submit', async e => {
+    e.preventDefault();
+    const mid = $('cMaquina').value;
+    const r = await post('/laminas/consumo', { maquina_id: mid, tipo: $('cTipo').value, por_maquina: $('cPor').value });
+    if (!r.ok) { $('cError').textContent = r.error; return; }
+    if (consumoActual && $('cCortadas').value !== '' && Number(String($('cCortadas').value).replace(',', '.')) !== consumoActual.cortadas) {
+      const r2 = await post('/laminas/consumo/' + mid + '/conteo', { tipo_id: consumoActual.tipo_id, cortadas: $('cCortadas').value });
+      if (!r2.ok) { $('cError').textContent = r2.error; return; }
+    }
+    location.reload();
+  });
+  $('formCostos').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = $('xArchivo').files[0]; if (!f) return;
+    const fd = new FormData(); fd.append('archivo', f);
+    $('xBoton').disabled = true; $('xError').textContent = ''; $('xResultado').textContent = 'Subiendo…';
+    const r = await fetch('/laminas/consumo/importar', { method: 'POST', body: fd });
+    let j = {}; try { j = await r.json(); } catch (x) {}
+    $('xBoton').disabled = false;
+    if (!r.ok) { $('xResultado').textContent = ''; $('xError').textContent = j.detail || 'No se pudo subir'; return; }
+    $('xResultado').innerHTML = '✔ ' + j.lineas + ' láminas cargadas en: ' + j.maquinas.map(esc).join(', ') + '.' +
+      (j.errores.length ? '<br><b>No se cargó:</b><br>' + j.errores.map(esc).join('<br>') : '') + '<br><a href="/laminas/consumo">Ver</a>';
+  });
+  function vistaConsumo() {
+    const cont = $('contenido');
+    MAQ.filter(m => consumoDe[m.id]).forEach(m => {
+      const d = document.createElement('section'); d.className = 'lam-maq';
+      d.innerHTML = '<div class="lam-maq-cab"><h2>' + esc(m.nombre) + '</h2><div class="lam-acciones"><button class="inv-btn suave" type="button">＋ Lámina</button>' +
+        '<button class="inv-btn suave" type="button">🔧 Se armaron máquinas</button></div></div><div style="overflow-x:auto"><table class="lam-tabla"><thead><tr>' +
+        '<th>Lámina</th><th class="num">Por máquina</th><th class="num">Cortadas hoy</th><th class="num">Alcanza para</th><th></th></tr></thead><tbody>' +
+        consumoDe[m.id].map((k, i) => '<tr><td>' + esc(k.tipo) + (k.por_maquina ? '' : ' <span class="lam-chip">no está en el consumo</span>') + '</td><td class="num">' + n(k.por_maquina) +
+          '</td><td class="num' + (k.cortadas < 0 ? ' rojo' : '') + '">' + n(k.cortadas) + '</td><td class="num">' + (k.por_maquina ? n(Math.max(0, Math.floor(k.cortadas / k.por_maquina + 1e-9))) + ' máq.' : '—') +
+          '</td><td><button class="inv-btn suave editar" type="button" data-i="' + i + '" aria-label="Editar" style="min-height:36px; padding:0 10px">✏️</button></td></tr>').join('') +
+        '</tbody></table></div>';
+      const b = d.querySelectorAll('.lam-acciones button');
+      b[0].onclick = () => abrirConsumo(null, m.id);
+      b[1].onclick = () => { ensambleMaq = m.id; $('eMaquina').textContent = m.nombre; $('eError').textContent = ''; $('dlgEnsamble').showModal(); };
+      d.querySelectorAll('.editar').forEach(x => x.onclick = () => abrirConsumo(consumoDe[m.id][x.dataset.i]));
+      cont.appendChild(d);
+    });
+    if (!CONSUMO.length) cont.innerHTML = '';
+  }
+
+  if (VISTA === 'consumo') { vistaConsumo(); $('btnConsumo').onclick = () => abrirConsumo(null, maqsActivas[0] && maqsActivas[0].id);
+    $('btnSubirCostos').onclick = () => { $('xResultado').textContent = ''; $('xError').textContent = ''; $('dlgCostos').showModal(); }; }
   if (VISTA === 'falta') vistaFalta();
   if (VISTA === 'corte') { vistaCorte(); $('btnCorte').onclick = () => abrirCorte(null); }
   if (VISTA === 'plegado') { vistaPlegado(); $('btnPlegado').onclick = () => abrirPlegado(maqsConPiezas[0] && maqsConPiezas[0].id); }

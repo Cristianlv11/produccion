@@ -8,6 +8,9 @@ Corte láser y plegado de piezas de lámina (pedido de Paula y Nilton, 9/12/2026
 3. Plegado: para qué máquina y qué piezas se plegaron: pasan de «cortadas» a «plegadas».
 4. Ensamble: «se armaron N máquinas» descuenta las piezas que lleva cada una.
 5. Qué falta: para N máquinas (por defecto, las órdenes abiertas) qué piezas faltan por cortar y por plegar.
+6. Láminas por máquina: cuántas láminas de cada tipo gasta una máquina (del Excel «costos lámina x producto»).
+   Cada corte reparte sus láminas entre las máquinas; así se sabe, sin catálogo de piezas, si ya está cortado
+   todo el inoxidable de una máquina o cuántas láminas faltan. «Se armaron N máquinas» también las descuenta.
 """
 import io
 import re
@@ -75,6 +78,80 @@ def asegurar_schema_laminas(cursor):
             usuario TEXT,
             creado TIMESTAMP DEFAULT NOW()
         )""")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lam_tipos(
+            id SERIAL PRIMARY KEY,
+            nombre TEXT NOT NULL UNIQUE,
+            precio NUMERIC,
+            creado TIMESTAMP DEFAULT NOW()
+        )""")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lam_consumo(
+            id SERIAL PRIMARY KEY,
+            maquina_id INTEGER NOT NULL REFERENCES maquinas(id) ON DELETE CASCADE,
+            tipo_id INTEGER NOT NULL REFERENCES lam_tipos(id) ON DELETE CASCADE,
+            por_maquina NUMERIC NOT NULL,
+            origen TEXT,
+            UNIQUE (maquina_id, tipo_id)
+        )""")
+    # Láminas cortadas para cada máquina: + al cortar, − al armar (el saldo es lo que ya está cortado y no se ha usado)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS lam_movs_laminas(
+            id SERIAL PRIMARY KEY,
+            maquina_id INTEGER NOT NULL REFERENCES maquinas(id) ON DELETE CASCADE,
+            tipo_id INTEGER NOT NULL REFERENCES lam_tipos(id) ON DELETE CASCADE,
+            laminas NUMERIC NOT NULL,
+            tipo TEXT NOT NULL,
+            corte_id INTEGER REFERENCES lam_cortes(id) ON DELETE CASCADE,
+            nota TEXT,
+            fecha DATE NOT NULL DEFAULT CURRENT_DATE,
+            usuario TEXT,
+            creado TIMESTAMP DEFAULT NOW()
+        )""")
+    cursor.execute("ALTER TABLE lam_cortes ADD COLUMN IF NOT EXISTS tipo_id INTEGER REFERENCES lam_tipos(id) ON DELETE SET NULL")
+
+
+def nombre_tipo(texto) -> str:
+    """«lamina 4,5 mm HR» → «Lámina 4.5 mm HR»: un solo nombre para la misma lámina."""
+    t = re.sub(r"\s+", " ", str(texto or "")).strip()
+    t = re.sub(r"(\d),(\d)", r"\1.\2", t)
+    t = re.sub(r"(?i)^l[aá]mina\b", "Lámina", t)
+    t = re.sub(r"(?i)(\d)\s*mm\b", r"\1 mm", t)
+    t = re.sub(r"(?i)\b(hr|cr)\b", lambda m: m.group(1).upper(), t)
+    return t[:1].upper() + t[1:120]
+
+
+def _tipo_id(c, nombre, precio=None):
+    nombre = nombre_tipo(nombre)
+    if not nombre:
+        raise HTTPException(status_code=400, detail="Escriba el tipo de lámina")
+    c.execute("SELECT id FROM lam_tipos WHERE LOWER(nombre) = LOWER(%s)", (nombre,))
+    f = c.fetchone()
+    if f:
+        if precio is not None:
+            c.execute("UPDATE lam_tipos SET precio = %s WHERE id = %s", (precio, f[0]))
+        return f[0]
+    c.execute("INSERT INTO lam_tipos (nombre, precio) VALUES (%s, %s) RETURNING id", (nombre, precio))
+    return c.fetchone()[0]
+
+
+def _consumo(c):
+    """Láminas por máquina con lo que ya hay cortado para cada una."""
+    c.execute("""SELECT k.maquina_id, t.id, t.nombre, k.por_maquina,
+                        COALESCE((SELECT SUM(v.laminas) FROM lam_movs_laminas v WHERE v.maquina_id = k.maquina_id AND v.tipo_id = t.id), 0)
+                 FROM lam_consumo k JOIN lam_tipos t ON t.id = k.tipo_id ORDER BY k.maquina_id, t.nombre""")
+    salida = [{"maquina_id": r[0], "tipo_id": r[1], "tipo": r[2], "por_maquina": float(r[3]), "cortadas": float(r[4])} for r in c.fetchall()]
+    # Láminas cortadas para una máquina que no están en su consumo (para que no se pierdan de vista)
+    c.execute("""SELECT v.maquina_id, t.id, t.nombre, SUM(v.laminas) FROM lam_movs_laminas v JOIN lam_tipos t ON t.id = v.tipo_id
+                 WHERE NOT EXISTS (SELECT 1 FROM lam_consumo k WHERE k.maquina_id = v.maquina_id AND k.tipo_id = v.tipo_id)
+                 GROUP BY v.maquina_id, t.id, t.nombre HAVING SUM(v.laminas) <> 0""")
+    salida += [{"maquina_id": r[0], "tipo_id": r[1], "tipo": r[2], "por_maquina": 0, "cortadas": float(r[3])} for r in c.fetchall()]
+    return salida
+
+
+def _tipos(c):
+    c.execute("SELECT id, nombre, precio FROM lam_tipos ORDER BY nombre")
+    return [{"id": r[0], "nombre": r[1], "precio": float(r[2]) if r[2] is not None else None} for r in c.fetchall()]
 
 
 def _permitido(request: Request):
@@ -140,20 +217,37 @@ def _ordenes_abiertas(c):
 
 def _cortes(c, limite=60):
     c.execute("""SELECT k.id, k.fecha, k.material, k.calibre, k.laminas, k.maquina_ids, k.operario, k.nota, k.detallado,
-                        (SELECT COALESCE(SUM(cantidad), 0) FROM lam_movs WHERE corte_id = k.id)
-                 FROM lam_cortes k ORDER BY k.detallado, k.fecha DESC, k.id DESC LIMIT %s""", (limite,))
-    return [{"id": r[0], "fecha": r[1].isoformat(), "fecha_txt": r[1].strftime("%d/%m/%Y"), "material": r[2] or "",
-             "calibre": r[3] or "", "laminas": float(r[4]) if r[4] is not None else None, "maquina_ids": list(r[5] or []),
-             "operario": r[6] or "", "nota": r[7] or "", "detallado": r[8], "piezas": float(r[9])} for r in c.fetchall()]
+                        (SELECT COALESCE(SUM(cantidad), 0) FROM lam_movs WHERE corte_id = k.id), t.nombre
+                 FROM lam_cortes k LEFT JOIN lam_tipos t ON t.id = k.tipo_id
+                 ORDER BY k.detallado, k.fecha DESC, k.id DESC LIMIT %s""", (limite,))
+    cortes = [{"id": r[0], "fecha": r[1].isoformat(), "fecha_txt": r[1].strftime("%d/%m/%Y"), "material": r[2] or "",
+               "calibre": r[3] or "", "laminas": float(r[4]) if r[4] is not None else None, "maquina_ids": list(r[5] or []),
+               "operario": r[6] or "", "nota": r[7] or "", "detallado": r[8], "piezas": float(r[9]), "tipo": r[10] or "",
+               "reparto": {}} for r in c.fetchall()]
+    if cortes:
+        c.execute("SELECT corte_id, maquina_id, SUM(laminas) FROM lam_movs_laminas WHERE corte_id = ANY(%s) GROUP BY 1, 2",
+                  ([k["id"] for k in cortes],))
+        por_id = {k["id"]: k for k in cortes}
+        for corte_id, maquina_id, laminas in c.fetchall():
+            por_id[corte_id]["reparto"][maquina_id] = float(laminas)
+    return cortes
 
 
 def _movs(c, limite=300):
-    c.execute("""SELECT v.fecha, m.nombre, p.nombre, v.tipo, v.cantidad, v.operario, v.nota, v.usuario, p.material, p.calibre
+    """Historial de piezas y de láminas juntos, lo más reciente primero."""
+    c.execute("""SELECT v.fecha, m.nombre, p.nombre, v.tipo, v.cantidad, v.operario, v.nota, v.usuario, p.material, p.calibre, v.creado
                  FROM lam_movs v JOIN lam_piezas p ON p.id = v.pieza_id JOIN maquinas m ON m.id = p.maquina_id
                  ORDER BY v.creado DESC, v.id DESC LIMIT %s""", (limite,))
-    return [{"fecha": r[0].strftime("%d/%m/%Y"), "maquina": r[1], "pieza": r[2], "tipo": TIPOS.get(r[3], r[3]),
-             "cantidad": r[4], "operario": r[5] or "", "nota": r[6] or "", "usuario": r[7] or "",
-             "lamina": " · ".join(x for x in (r[8], r[9] and f"cal. {r[9]}") if x)} for r in c.fetchall()]
+    filas = [{"fecha": r[0].strftime("%d/%m/%Y"), "maquina": r[1], "pieza": r[2], "tipo": TIPOS.get(r[3], r[3]),
+              "cantidad": r[4], "operario": r[5] or "", "nota": r[6] or "", "usuario": r[7] or "",
+              "lamina": " · ".join(x for x in (r[8], r[9] and f"cal. {r[9]}") if x), "orden": r[10]} for r in c.fetchall()]
+    c.execute("""SELECT v.fecha, m.nombre, t.nombre, v.tipo, v.laminas, k.operario, v.nota, v.usuario, v.creado
+                 FROM lam_movs_laminas v JOIN lam_tipos t ON t.id = v.tipo_id JOIN maquinas m ON m.id = v.maquina_id
+                 LEFT JOIN lam_cortes k ON k.id = v.corte_id ORDER BY v.creado DESC, v.id DESC LIMIT %s""", (limite,))
+    filas += [{"fecha": r[0].strftime("%d/%m/%Y"), "maquina": r[1], "pieza": f"{r[2]} (láminas)", "tipo": TIPOS.get(r[3], r[3]),
+               "cantidad": r[4], "operario": r[5] or "", "nota": r[6] or "", "usuario": r[7] or "", "lamina": "", "orden": r[8]}
+              for r in c.fetchall()]
+    return sorted(filas, key=lambda x: x["orden"], reverse=True)[:limite]
 
 
 def _plantilla(request: Request, contexto: dict):
@@ -185,6 +279,7 @@ def _pagina(request: Request, vista: str):
     _permitido(request)
     conn, c = _conn()
     contexto = {"vista": vista, "maquinas": _maquinas(c), "piezas": _piezas(c), "ordenes": _ordenes_abiertas(c),
+                "consumo": _consumo(c), "tipos": _tipos(c),
                 "cortes": _cortes(c) if vista in ("corte", "historial") else [], "movs": _movs(c) if vista == "historial" else [],
                 "hoy": datetime.now(TZ).date().isoformat()}
     conn.commit()
@@ -210,6 +305,11 @@ def ver_plegado(request: Request):
 @router.get("/laminas/piezas", response_class=HTMLResponse)
 def ver_piezas(request: Request):
     return _pagina(request, "piezas")
+
+
+@router.get("/laminas/consumo", response_class=HTMLResponse)
+def ver_consumo(request: Request):
+    return _pagina(request, "consumo")
 
 
 @router.get("/laminas/historial", response_class=HTMLResponse)
@@ -296,29 +396,45 @@ async def guardar_corte(request: Request):
     ids = sorted({int(x) for x in d.get("maquina_ids") or [] if str(x).isdigit()})
     if not ids:
         raise HTTPException(status_code=400, detail="Marque para qué máquinas salió el corte")
-    laminas = _num(d.get("laminas"), "láminas") if str(d.get("laminas") or "").strip() else None
+    reparto = {}
+    for mid, v in (d.get("reparto") or {}).items():
+        if str(mid).isdigit() and int(mid) in ids and str(v or "").strip() not in ("", "0"):
+            reparto[int(mid)] = _num(v, "láminas")
+    laminas = sum(reparto.values(), Decimal(0)) or (_num(d.get("laminas"), "láminas") if str(d.get("laminas") or "").strip() else None)
     piezas = _lineas(d)
     fecha = _fecha(d.get("fecha"))
     usuario = request.session.get("username")
     conn, c = _conn()
+    tipo_id = _tipo_id(c, d.get("tipo")) if str(d.get("tipo") or "").strip() else None
+    if reparto and not tipo_id:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Escriba qué lámina se cortó (ej.: Lámina 0.85 mm inox 430)")
+    if tipo_id and not d.get("material"):
+        c.execute("SELECT nombre FROM lam_tipos WHERE id = %s", (tipo_id,))
+        d["material"] = c.fetchone()[0]
     if d.get("id"):
         corte_id = int(d["id"])
-        c.execute("""UPDATE lam_cortes SET fecha=%s, material=%s, calibre=%s, laminas=%s, maquina_ids=%s, operario=%s, nota=%s
-                     WHERE id=%s RETURNING detallado""",
-                  (fecha, _texto(d, "material", 60), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
-                   _texto(d, "nota", 200), corte_id))
+        c.execute("""UPDATE lam_cortes SET fecha=%s, material=%s, calibre=%s, laminas=%s, maquina_ids=%s, operario=%s, nota=%s,
+                     tipo_id=%s WHERE id=%s RETURNING detallado""",
+                  (fecha, _texto(d, "material", 120), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
+                   _texto(d, "nota", 200), tipo_id, corte_id))
         if not c.fetchone():
             conn.close()
             raise HTTPException(status_code=404, detail="Corte no encontrado")
     else:
-        c.execute("""INSERT INTO lam_cortes (fecha, material, calibre, laminas, maquina_ids, operario, nota, usuario)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                  (fecha, _texto(d, "material", 60), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
-                   _texto(d, "nota", 200), usuario))
+        c.execute("""INSERT INTO lam_cortes (fecha, material, calibre, laminas, maquina_ids, operario, nota, usuario, tipo_id)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                  (fecha, _texto(d, "material", 120), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
+                   _texto(d, "nota", 200), usuario, tipo_id))
         corte_id = c.fetchone()[0]
+    # El reparto de láminas por máquina se reemplaza entero (al corregir el corte no se duplica)
+    c.execute("DELETE FROM lam_movs_laminas WHERE corte_id = %s", (corte_id,))
+    for maquina_id, n in reparto.items():
+        c.execute("""INSERT INTO lam_movs_laminas (maquina_id, tipo_id, laminas, tipo, corte_id, fecha, usuario)
+                     VALUES (%s,%s,%s,'corte',%s,%s,%s)""", (maquina_id, tipo_id, n, corte_id, fecha, usuario))
     for pieza_id, cant in piezas:
         _mover(c, pieza_id, "corte", cant, usuario, fecha, _texto(d, "operario", 60), None, corte_id)
-    if piezas:
+    if piezas or reparto:
         c.execute("UPDATE lam_cortes SET detallado = TRUE WHERE id = %s", (corte_id,))
     conn.commit()
     conn.close()
@@ -366,12 +482,21 @@ async def guardar_ensamble(request: Request):
     conn, c = _conn()
     c.execute("SELECT id, por_maquina FROM lam_piezas WHERE maquina_id = %s AND COALESCE(activo, TRUE)", (maquina_id,))
     filas = c.fetchall()
-    if not filas:
+    c.execute("SELECT tipo_id, por_maquina FROM lam_consumo WHERE maquina_id = %s", (maquina_id,))
+    laminas = c.fetchall()
+    if not filas and not laminas:
         conn.close()
-        raise HTTPException(status_code=400, detail="Esa máquina no tiene piezas de lámina en el catálogo")
+        raise HTTPException(status_code=400, detail="Esa máquina no tiene piezas ni láminas registradas")
+    fecha, usuario, nota = _fecha(d.get("fecha")), request.session.get("username"), f"{fmt(n)} máquina(s) armada(s)"
     for pieza_id, por in filas:
-        _mover(c, pieza_id, "ensamble", por * n, request.session.get("username"), _fecha(d.get("fecha")), None,
-               f"{fmt(n)} máquina(s) armada(s)")
+        _mover(c, pieza_id, "ensamble", por * n, usuario, fecha, None, nota)
+    for tipo_id, por in laminas:
+        # Solo se descuenta lo que había registrado como cortado (si no se registró el corte, no queda en negativo)
+        c.execute("SELECT COALESCE(SUM(laminas), 0) FROM lam_movs_laminas WHERE maquina_id = %s AND tipo_id = %s", (maquina_id, tipo_id))
+        sale = min(por * n, max(c.fetchone()[0], Decimal(0)))
+        if sale > 0:
+            c.execute("""INSERT INTO lam_movs_laminas (maquina_id, tipo_id, laminas, tipo, nota, fecha, usuario)
+                         VALUES (%s,%s,%s,'ensamble',%s,%s,%s)""", (maquina_id, tipo_id, -sale, nota, fecha, usuario))
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -521,3 +646,131 @@ async def importar(request: Request, archivo: UploadFile = File(...)):
     conn.commit()
     conn.close()
     return {"ok": True, "creadas": creadas, "actualizadas": actualizadas, "errores": errores[:30]}
+
+
+# ===================== Láminas por máquina =====================
+
+@router.post("/laminas/consumo")
+async def guardar_consumo(request: Request):
+    """Cuántas láminas de un tipo gasta una máquina (0 o vacío la quita)."""
+    _permitido(request)
+    d = await request.json()
+    maquina_id = int(d.get("maquina_id") or 0)
+    conn, c = _conn()
+    tipo_id = _tipo_id(c, d.get("tipo"))
+    if str(d.get("por_maquina") or "").strip() in ("", "0"):
+        c.execute("DELETE FROM lam_consumo WHERE maquina_id = %s AND tipo_id = %s", (maquina_id, tipo_id))
+    else:
+        c.execute("""INSERT INTO lam_consumo (maquina_id, tipo_id, por_maquina, origen) VALUES (%s,%s,%s,'manual')
+                     ON CONFLICT (maquina_id, tipo_id) DO UPDATE SET por_maquina = EXCLUDED.por_maquina""",
+                  (maquina_id, tipo_id, _num(d.get("por_maquina"), "láminas por máquina")))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@router.post("/laminas/consumo/{maquina_id}/conteo")
+async def ajustar_laminas(request: Request, maquina_id: int):
+    """Conteo físico de lo que ya hay cortado para una máquina, por tipo de lámina (en láminas)."""
+    _permitido(request)
+    d = await request.json()
+    tipo_id = int(d.get("tipo_id") or 0)
+    nuevo = _num(d.get("cortadas"), "cortadas", cero=True)
+    conn, c = _conn()
+    c.execute("SELECT COALESCE(SUM(laminas), 0) FROM lam_movs_laminas WHERE maquina_id = %s AND tipo_id = %s", (maquina_id, tipo_id))
+    diferencia = nuevo - c.fetchone()[0]
+    if diferencia:
+        c.execute("""INSERT INTO lam_movs_laminas (maquina_id, tipo_id, laminas, tipo, nota, fecha, usuario)
+                     VALUES (%s,%s,%s,'ajuste','Conteo físico',%s,%s)""",
+                  (maquina_id, tipo_id, diferencia, datetime.now(TZ).date(), request.session.get("username")))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+def _clave_maquina(texto) -> str:
+    t = _clave(texto).replace("semi integrado", "semintegrado").replace("semi-integrado", "semintegrado")
+    t = re.sub(r"\b2 y media\b|\b2 x 1/2\b|\b2 1/2\b", "2.5", t)
+    t = re.sub(r"\b3 y media\b|\b3 x 1/2\b|\b3 1/2\b", "3.5", t)
+    return t
+
+
+def maquina_de_hoja(titulo, maquinas):
+    """La máquina cuya palabras están todas en el nombre de la hoja (la más específica)."""
+    hoja = set(_clave_maquina(titulo).split())
+    mejores = [(len(set(_clave_maquina(m["nombre"]).split())), m) for m in maquinas
+               if set(_clave_maquina(m["nombre"]).split()) and set(_clave_maquina(m["nombre"]).split()) <= hoja]
+    return max(mejores, key=lambda x: x[0])[1] if mejores else None
+
+
+def leer_costos(wb, maquinas):
+    """Excel «costos lámina x producto»: una hoja por máquina. El primer bloque «Referencia de lámina» trae los precios;
+    el segundo, cuántas láminas gasta un lote y cuántas por unidad (3.ª columna)."""
+    resultado, errores, precios = [], [], {}
+    for ws in wb.worksheets:
+        filas = [r for r in ws.iter_rows(values_only=True) if any(v is not None for v in r)]
+        bloques = [i for i, r in enumerate(filas) if _clave(r[0]).startswith("referencia de lamina")]
+        if _clave(ws.title).startswith("precio"):
+            for r in filas[1:]:
+                if r[0] and isinstance(r[1], (int, float)):
+                    precios[nombre_tipo(r[0])] = r[1]
+            continue
+        if len(bloques) < 2:
+            continue
+        maquina = maquina_de_hoja(ws.title, maquinas)
+        if not maquina:
+            errores.append(f"Hoja «{ws.title}»: no encontré esa máquina en la app")
+            continue
+        propios = []
+        for r in filas[bloques[0] + 1:bloques[1]]:
+            if r[0]:
+                propios.append(nombre_tipo(r[0]))
+                if len(r) > 2 and isinstance(r[2], (int, float)):
+                    precios.setdefault(nombre_tipo(r[0]), r[2])
+        consumo = {}
+        for r in filas[bloques[1] + 1:]:
+            if not r[0] or _clave(r[0]).startswith(("tiempo", "referencia", "capacidad", "jornada", "eficiencia")):
+                break
+            por = r[2] if len(r) > 2 and isinstance(r[2], (int, float)) else None
+            if not por:
+                continue
+            nombre = nombre_tipo(r[0])
+            # «Lámina 6 mm» sin material: se toma el de la lista de precios de la misma hoja si hay uno solo que encaje
+            if nombre not in propios:
+                encajan = sorted({p for p in propios if p.lower().startswith(nombre.lower() + " ")})
+                if len(encajan) == 1:
+                    nombre = encajan[0]
+            consumo[nombre] = consumo.get(nombre, 0) + por
+        resultado.append({"maquina": maquina, "consumo": consumo})
+    return resultado, errores, precios
+
+
+@router.post("/laminas/consumo/importar")
+async def importar_costos(request: Request, archivo: UploadFile = File(...)):
+    _permitido(request)
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(await archivo.read()), data_only=True, read_only=True)
+    except Exception:  # noqa: BLE001 — cualquier archivo que no sea un Excel válido
+        raise HTTPException(status_code=400, detail="No se pudo leer el archivo: súbalo en formato Excel (.xlsx)")
+    conn, c = _conn()
+    resultado, errores, precios = leer_costos(wb, _maquinas(c))
+    if not resultado:
+        conn.close()
+        raise HTTPException(status_code=400, detail="No encontré hojas de máquinas con el bloque «Referencia de lámina»"
+                                                    + ("; " + "; ".join(errores) if errores else ""))
+    lineas = 0
+    for x in resultado:
+        # Lo que vino de un Excel anterior se reemplaza; lo puesto a mano se respeta
+        c.execute("DELETE FROM lam_consumo WHERE maquina_id = %s AND origen = 'excel'", (x["maquina"]["id"],))
+        for nombre, por in x["consumo"].items():
+            tipo_id = _tipo_id(c, nombre, precios.get(nombre))
+            c.execute("""INSERT INTO lam_consumo (maquina_id, tipo_id, por_maquina, origen) VALUES (%s,%s,%s,'excel')
+                         ON CONFLICT (maquina_id, tipo_id) DO UPDATE SET por_maquina = EXCLUDED.por_maquina""",
+                      (x["maquina"]["id"], tipo_id, round(Decimal(str(por)), 4)))
+            lineas += 1
+    for nombre, precio in precios.items():
+        _tipo_id(c, nombre, precio)
+    conn.commit()
+    conn.close()
+    return {"ok": True, "maquinas": [x["maquina"]["nombre"] for x in resultado], "lineas": lineas, "errores": errores}
