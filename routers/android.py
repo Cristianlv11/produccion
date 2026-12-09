@@ -180,7 +180,8 @@ def login_android(request: Request, data: dict):
             "id": operario_id,
             "nombre": operario_nombre,
         },
-        "debe_cambiar_password": bool(debe_cambiar) and not es_supervision,
+        # La jefatura de producción también crea su clave personal si se la restablecieron
+        "debe_cambiar_password": bool(debe_cambiar) and (not es_supervision or role == "jefe_produccion"),
     }
 
 
@@ -254,8 +255,13 @@ def modulos_app(payload: dict = Depends(leer_token_android)):
     return {"rol": fila[0], "modulos": MODULOS_APP.get(fila[0], [])}
 
 
+def usuario_android_token(payload: dict = Depends(leer_token_android)):
+    """Cualquier usuario con token (operario o jefatura): solo para cambiar su propia clave."""
+    return {"user_id": payload.get("user_id")}
+
+
 @router.post("/android/cambiar_password")
-def cambiar_password_android(data: dict, usuario=Depends(usuario_android_actual)):
+def cambiar_password_android(data: dict, usuario=Depends(usuario_android_token)):
     nueva_password = str(
         data.get("nueva_password") or data.get("new_password") or data.get("password") or ""
     ).strip()
