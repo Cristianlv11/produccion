@@ -127,6 +127,9 @@ def asegurar_schema_ventas(cursor):
     cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS solicitado_por TEXT")
     # Prioridad que pone ventas (alta/media/baja): producción la usa para ordenar el día
     cursor.execute("ALTER TABLE ventas_cotizaciones ADD COLUMN IF NOT EXISTS prioridad TEXT")
+    # Productos que unas veces se despachan armados y otras desarmados (p. ej. la base del carguero de oruga):
+    # solo pasan a producción las líneas que ventas marca «se envía armada»
+    cursor.execute("ALTER TABLE ventas_productos ADD COLUMN IF NOT EXISTS armado_opcional BOOLEAN DEFAULT FALSE")
     # Historial del despacho: cada cambio de fecha o motivo queda anotado (control de por qué no se despachó a tiempo)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS ventas_despacho_log(
@@ -146,6 +149,7 @@ def asegurar_schema_ventas(cursor):
             orden_id INTEGER REFERENCES ordenes(id) ON DELETE SET NULL,
             posicion INTEGER DEFAULT 0
         )""")
+    cursor.execute("ALTER TABLE ventas_lineas ADD COLUMN IF NOT EXISTS armada BOOLEAN DEFAULT FALSE")
     cursor.execute("SELECT COUNT(*) FROM ventas_productos")
     if not cursor.fetchone()[0]:
         cursor.execute("SELECT id, nombre FROM maquinas")
@@ -205,12 +209,13 @@ def totales(lineas, transporte):
 
 
 def _productos(c):
-    c.execute("""SELECT p.id, p.referencia, p.categoria, p.nombre, p.variante, p.precio_lista, p.iva, p.maquina_id, m.nombre
+    c.execute("""SELECT p.id, p.referencia, p.categoria, p.nombre, p.variante, p.precio_lista, p.iva, p.maquina_id, m.nombre,
+                        COALESCE(p.armado_opcional, FALSE)
                  FROM ventas_productos p LEFT JOIN maquinas m ON m.id = p.maquina_id
                  WHERE COALESCE(p.activo, TRUE) ORDER BY p.orden, p.id""")
     return [{"id": r[0], "referencia": r[1], "categoria": r[2] or "", "nombre": r[3], "variante": r[4] or "",
              "precio_lista": r[5], "iva": r[6], "maquina_id": r[7], "maquina": r[8] or "",
-             "base": base_sin_iva(r[5], r[6])} for r in c.fetchall()]
+             "armado_opcional": r[9], "base": base_sin_iva(r[5], r[6])} for r in c.fetchall()]
 
 
 def _clientes(c):
@@ -224,12 +229,16 @@ def _clientes(c):
 def _estado_lineas(c, cot_id):
     """Líneas con el estado de producción de su orden."""
     c.execute("""SELECT l.id, l.producto_id, l.descripcion, l.cantidad, l.valor_unitario, l.iva, l.orden_id,
-                        o.estado, o.porcentaje, p.maquina_id, m.nombre, p.referencia
+                        o.estado, o.porcentaje, p.maquina_id, m.nombre, p.referencia,
+                        COALESCE(p.armado_opcional, FALSE), COALESCE(l.armada, FALSE)
                  FROM ventas_lineas l LEFT JOIN ventas_productos p ON p.id = l.producto_id
                  LEFT JOIN maquinas m ON m.id = p.maquina_id LEFT JOIN ordenes o ON o.id = l.orden_id
                  WHERE l.cotizacion_id = %s ORDER BY l.posicion, l.id""", (cot_id,))
     salida = []
     for r in c.fetchall():
+        r = list(r)
+        if r[12] and not r[13] and not r[6]:
+            r[9], r[10] = None, None  # se envía desarmada: no pasa por producción
         if r[6]:
             prod = "lista" if r[7] == "CERRADA" else "produccion"
         else:
@@ -237,7 +246,8 @@ def _estado_lineas(c, cot_id):
         salida.append({"id": r[0], "producto_id": r[1], "descripcion": r[2], "cantidad": r[3], "valor_unitario": r[4],
                        "iva": r[5], "orden_id": r[6], "orden_estado": r[7], "porcentaje": r[8] or 0, "maquina_id": r[9],
                        "maquina": r[10] or "", "referencia": r[11] or "", "produccion": prod,
-                       "valor": Decimal(r[3]) * Decimal(r[4])})
+                       "valor": Decimal(r[3]) * Decimal(r[4]),
+                       "armado_opcional": r[12], "armada": r[13]})
     return salida
 
 
@@ -362,10 +372,10 @@ def ver_cotizacion(request: Request, cot_id: str, tipo: str = "cotizacion"):
     contexto = {"q": q, "productos": productos, "clientes": clientes, "pestana": "cotizaciones",
                 "entrega_sugerida": _dias_habiles(date.today(), 5), "esperas": ESPERAS_DESPACHO, "recogida": RECOGIDA, "solicitantes": solicitantes,
                 "plazos": {n: _dias_habiles(date.today(), n).isoformat() for n in (5, 10, 15, 20)},
-                "productos_json": a_json([{k: p[k] for k in ("id", "referencia", "categoria", "nombre", "variante", "precio_lista", "iva", "base", "maquina")}
+                "productos_json": a_json([{k: p[k] for k in ("id", "referencia", "categoria", "nombre", "variante", "precio_lista", "iva", "base", "maquina", "armado_opcional")}
                                           for p in productos]),
                 "clientes_json": a_json(clientes),
-                "lineas_json": a_json([{k: l[k] for k in ("producto_id", "descripcion", "cantidad", "valor_unitario", "iva")} for l in q["lineas"]])}
+                "lineas_json": a_json([{k: l[k] for k in ("producto_id", "descripcion", "cantidad", "valor_unitario", "iva", "armada")} for l in q["lineas"]])}
     conn.close()
     return _plantilla(request, "ventas_cotizacion.html", contexto)
 
@@ -392,7 +402,8 @@ async def guardar_cotizacion(request: Request):
         cant = int(_num(l.get("cantidad"), "cantidad"))
         valor = _num(l.get("valor_unitario"), "valor unitario", positivo=False)
         iva = l.get("iva") if l.get("iva") in IVAS else "excluido"
-        lineas.append((int(l["producto_id"]) if str(l.get("producto_id") or "").isdigit() else None, desc, cant, valor, iva, i))
+        lineas.append((int(l["producto_id"]) if str(l.get("producto_id") or "").isdigit() else None, desc, cant, valor, iva, i,
+                       bool(l.get("armada"))))
     if not lineas:
         raise HTTPException(status_code=400, detail="Agregue al menos una máquina o producto")
     cliente_id = int(d["cliente_id"]) if str(d.get("cliente_id") or "").isdigit() else None
@@ -427,9 +438,9 @@ async def guardar_cotizacion(request: Request):
                      solicitado_por, creado_por, tipo) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                   (numero,) + valores + (request.session.get("username"), "pedido" if d.get("tipo") == "pedido" else "cotizacion"))
         cot_id = c.fetchone()[0]
-    for producto_id, desc, cant, valor, iva, pos in lineas:
-        c.execute("""INSERT INTO ventas_lineas (cotizacion_id, producto_id, descripcion, cantidad, valor_unitario, iva, posicion)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s)""", (cot_id, producto_id, desc, cant, valor, iva, pos))
+    for producto_id, desc, cant, valor, iva, pos, armada in lineas:
+        c.execute("""INSERT INTO ventas_lineas (cotizacion_id, producto_id, descripcion, cantidad, valor_unitario, iva, posicion, armada)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""", (cot_id, producto_id, desc, cant, valor, iva, pos, armada))
     conn.commit()
     conn.close()
     return {"ok": True, "id": cot_id}
@@ -539,8 +550,9 @@ async def cambiar_estado(request: Request, cot_id: int):
                             nota, observaciones, responsable, cargo, responsable_correo, responsable_tel, %s
                      FROM ventas_cotizaciones WHERE id = %s RETURNING id""", (numero, request.session.get("username"), cot_id))
         nuevo = c.fetchone()[0]
-        c.execute("""INSERT INTO ventas_lineas (cotizacion_id, producto_id, descripcion, cantidad, valor_unitario, iva, posicion)
-                     SELECT %s, producto_id, descripcion, cantidad, valor_unitario, iva, posicion FROM ventas_lineas WHERE cotizacion_id = %s""",
+        c.execute("""INSERT INTO ventas_lineas (cotizacion_id, producto_id, descripcion, cantidad, valor_unitario, iva, posicion, armada)
+                     SELECT %s, producto_id, descripcion, cantidad, valor_unitario, iva, posicion, armada FROM ventas_lineas
+                     WHERE cotizacion_id = %s""",
                   (nuevo, cot_id))
         conn.commit()
         conn.close()
@@ -591,6 +603,7 @@ def ventas_por_programar(cursor):
             JOIN ventas_productos p ON p.id = l.producto_id JOIN maquinas m ON m.id = p.maquina_id
             LEFT JOIN ventas_clientes cl ON cl.id = q.cliente_id
             WHERE q.estado = 'venta' AND q.despachada IS NULL AND l.orden_id IS NULL
+              AND (NOT COALESCE(p.armado_opcional, FALSE) OR COALESCE(l.armada, FALSE))
             ORDER BY CASE COALESCE(q.prioridad, 'media') WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END,
                      q.fecha_entrega NULLS LAST, q.numero""")
         return [{"linea_id": r[0], "cot_id": r[1], "numero": r[2], "cliente": r[3] or "", "municipio": r[4] or "", "cantidad": r[5],
@@ -609,7 +622,8 @@ def crear_orden_de_venta(request: Request, linea_id: int):
     if request.session.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Solo producción puede crear órdenes")
     conn, c = _conn()
-    c.execute("""SELECT l.orden_id, l.cantidad, p.maquina_id, q.numero, cl.nombre FROM ventas_lineas l
+    c.execute("""SELECT l.orden_id, l.cantidad, CASE WHEN NOT COALESCE(p.armado_opcional, FALSE) OR COALESCE(l.armada, FALSE)
+                        THEN p.maquina_id END, q.numero, cl.nombre FROM ventas_lineas l
                  JOIN ventas_cotizaciones q ON q.id = l.cotizacion_id JOIN ventas_productos p ON p.id = l.producto_id
                  LEFT JOIN ventas_clientes cl ON cl.id = q.cliente_id WHERE l.id = %s AND q.estado = 'venta'""", (linea_id,))
     f = c.fetchone()
@@ -658,8 +672,8 @@ def ver_proyeccion(request: Request):
                  FROM ventas_lineas l JOIN ventas_cotizaciones q ON q.id = l.cotizacion_id
                  JOIN ventas_productos p ON p.id = l.producto_id JOIN maquinas m ON m.id = p.maquina_id
                  LEFT JOIN ordenes o ON o.id = l.orden_id
-                 WHERE (q.estado = 'abierta' AND q.fecha > CURRENT_DATE - 90)
-                    OR (q.estado = 'venta' AND q.despachada IS NULL AND COALESCE(o.estado, '') <> 'CERRADA')
+                 WHERE (NOT COALESCE(p.armado_opcional, FALSE) OR COALESCE(l.armada, FALSE)) AND ((q.estado = 'abierta' AND q.fecha > CURRENT_DATE - 90)
+                    OR (q.estado = 'venta' AND q.despachada IS NULL AND COALESCE(o.estado, '') <> 'CERRADA'))
                  GROUP BY p.maquina_id, m.nombre, q.estado""")
     por_maquina = {}
     for mid, nombre, estado, cant in c.fetchall():
@@ -838,17 +852,18 @@ async def guardar_precio(request: Request):
     if not referencia or not nombre:
         raise HTTPException(status_code=400, detail="Escriba la referencia y la descripción")
     maquina_id = int(d["maquina_id"]) if str(d.get("maquina_id") or "").isdigit() else None
+    armado_opcional = bool(d.get("armado_opcional")) and maquina_id is not None
     conn, c = _conn()
     if d.get("id"):
         c.execute("""UPDATE ventas_productos SET referencia=%s, nombre=%s, variante=%s, categoria=%s, precio_lista=%s, iva=%s, maquina_id=%s,
-                     activo=%s WHERE id=%s""",
+                     activo=%s, armado_opcional=%s WHERE id=%s""",
                   (referencia, nombre, (d.get("variante") or "").strip()[:120] or None, (d.get("categoria") or "").strip()[:80] or None,
-                   precio, iva, maquina_id, not d.get("quitar"), int(d["id"])))
+                   precio, iva, maquina_id, not d.get("quitar"), armado_opcional, int(d["id"])))
     else:
-        c.execute("""INSERT INTO ventas_productos (referencia, nombre, variante, categoria, precio_lista, iva, maquina_id, orden)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s,(SELECT COALESCE(MAX(orden),0)+1 FROM ventas_productos))""",
+        c.execute("""INSERT INTO ventas_productos (referencia, nombre, variante, categoria, precio_lista, iva, maquina_id, armado_opcional, orden)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,(SELECT COALESCE(MAX(orden),0)+1 FROM ventas_productos))""",
                   (referencia, nombre, (d.get("variante") or "").strip()[:120] or None, (d.get("categoria") or "").strip()[:80] or None,
-                   precio, iva, maquina_id))
+                   precio, iva, maquina_id, armado_opcional))
     conn.commit()
     conn.close()
     return {"ok": True}

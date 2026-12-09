@@ -17,9 +17,9 @@
     {% for p in productos %}
     <div class="fila" style="grid-template-columns: 1fr auto auto">
       <span><b>{{ p.referencia }}</b>{% if p.variante %} · {{ p.variante }}{% endif %}
-        <small>{{ p.nombre }} · {{ p.categoria }} · Producción: {{ p.maquina or 'no pasa por producción' }}</small></span>
+        <small>{{ p.nombre }} · {{ p.categoria }} · Producción: {{ p.maquina or 'no pasa por producción' }}{% if p.armado_opcional %} (solo si va armada){% endif %}</small></span>
       <span style="text-align:right"><b>{{ pesos(p.precio_lista) }}</b><small>IVA {{ IVAS[p.iva][0] }} · sin IVA {{ pesos2(p.base) }}</small></span>
-      <button class="inv-btn suave btnEditar" data-p='{{ {"id": p.id, "referencia": p.referencia, "nombre": p.nombre, "variante": p.variante, "categoria": p.categoria, "precio_lista": p.precio_lista|int, "iva": p.iva, "maquina_id": p.maquina_id}|tojson }}'>✏️</button>
+      <button class="inv-btn suave btnEditar" data-p='{{ {"id": p.id, "referencia": p.referencia, "nombre": p.nombre, "variante": p.variante, "categoria": p.categoria, "precio_lista": p.precio_lista|int, "iva": p.iva, "maquina_id": p.maquina_id, "armado_opcional": p.armado_opcional}|tojson }}'>✏️</button>
     </div>
     {% endfor %}
   </div>
@@ -34,6 +34,7 @@
     <div class="fila2"><label>Precio de lista con IVA<input id="pPrecio" inputmode="decimal" required></label>
       <label>IVA<select id="pIva">{% for k, v in IVAS.items() %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select></label></div>
     <label>Producto en producción<select id="pMaq"><option value="">— No pasa por producción —</option>{% for m in maquinas %}<option value="{{ m[0] }}">{{ m[1] }}</option>{% endfor %}</select></label>
+    <label style="display:flex; gap:8px; align-items:center"><input type="checkbox" id="pOpc" style="width:22px;height:22px"> Unas se envían armadas y otras desarmadas: solo pasa a producción si ventas marca «armada»</label>
     <label style="display:flex; gap:8px; align-items:center" id="lQuitar"><input type="checkbox" id="pQuitar" style="width:22px;height:22px"> Quitar de la lista</label>
     <div class="error" id="pError"></div>
     <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
@@ -48,7 +49,7 @@
     id = p ? p.id : null; $('titulo').textContent = p ? 'Editar producto' : 'Producto nuevo';
     $('pRef').value = p ? p.referencia : ''; $('pCat').value = p ? (p.categoria || '') : ''; $('pNom').value = p ? p.nombre : '';
     $('pVar').value = p ? (p.variante || '') : ''; $('pPrecio').value = p ? p.precio_lista : ''; $('pIva').value = p ? p.iva : 'excluido';
-    $('pMaq').value = p && p.maquina_id ? p.maquina_id : ''; $('pQuitar').checked = false; $('lQuitar').style.display = p ? 'flex' : 'none';
+    $('pMaq').value = p && p.maquina_id ? p.maquina_id : ''; $('pQuitar').checked = false; $('pOpc').checked = !!(p && p.armado_opcional); $('lQuitar').style.display = p ? 'flex' : 'none';
     $('pError').textContent = ''; $('dlg').showModal();
   }
   $('btnNuevo').onclick = () => abrir(null);
@@ -56,7 +57,7 @@
   $('formP').addEventListener('submit', async e => {
     e.preventDefault();
     const r = await invPost('/ventas/precios', { id, referencia: $('pRef').value, categoria: $('pCat').value, nombre: $('pNom').value,
-      variante: $('pVar').value, precio_lista: String(numCo($('pPrecio').value)), iva: $('pIva').value, maquina_id: $('pMaq').value, quitar: $('pQuitar').checked });
+      variante: $('pVar').value, precio_lista: String(numCo($('pPrecio').value)), iva: $('pIva').value, maquina_id: $('pMaq').value, armado_opcional: $('pOpc').checked, quitar: $('pQuitar').checked });
     if (r.ok) location.reload(); else $('pError').textContent = r.error;
   });
 })();

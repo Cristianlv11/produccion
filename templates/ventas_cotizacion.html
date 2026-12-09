@@ -168,6 +168,7 @@
       <button type="button" class="inv-btn suave quitar" aria-label="Quitar" style="align-self:end; min-height:44px">🗑️</button>
     </div>
     <label class="campo">Descripción (así sale en la cotización)<input class="descripcion"></label>
+    <label class="lArmada" style="display:none; gap:8px; align-items:center; font-weight:600"><input type="checkbox" class="armada" style="width:22px;height:22px"> Se envía armada (pasa a producción para ensamblarla)</label>
     <small class="ayuda"></small>
   </div>
 </template>
@@ -308,7 +309,7 @@
     if (l) {
       sel.value = l.producto_id || ''; f.querySelector('.descripcion').value = l.descripcion;
       f.querySelector('.cantidad').value = l.cantidad; f.querySelector('.valor').value = Number(l.valor_unitario).toFixed(2).replace('.', ',');
-      f.querySelector('.iva').value = l.iva;
+      f.querySelector('.iva').value = l.iva; f.querySelector('.armada').checked = !!l.armada;
       if (!l.producto_id) f.querySelector('.lProd').style.visibility = 'hidden';
     }
     sel.onchange = () => {
@@ -328,7 +329,8 @@
   function leer() {
     return [...document.querySelectorAll('.linea')].map(f => ({ producto_id: f.querySelector('.producto').value || null,
       descripcion: f.querySelector('.descripcion').value, cantidad: f.querySelector('.cantidad').value,
-      valor_unitario: String(numCo(f.querySelector('.valor').value)), iva: f.querySelector('.iva').value }));
+      valor_unitario: String(numCo(f.querySelector('.valor').value)), iva: f.querySelector('.iva').value,
+      armada: f.querySelector('.armada').checked }));
   }
   function calcular() {
     let sub = 0; const ivas = {};
@@ -337,7 +339,10 @@
       const iva = f.querySelector('.iva').value; sub += v;
       if (ivaPct[iva]) ivas[iva] = (ivas[iva] || 0) + v * ivaPct[iva];
       const p = PRODUCTOS.find(x => String(x.id) === f.querySelector('.producto').value);
-      f.querySelector('.ayuda').textContent = 'Valor total: ' + pesos2(v) + (p ? ' · Precio de lista ' + pesos2(p.precio_lista).replace(',00', '') + ' con IVA' + (p.maquina ? ' · Producción: ' + p.maquina : ' · No pasa por producción') : '');
+      const opc = !!(p && p.armado_opcional), armada = f.querySelector('.armada').checked;
+      f.querySelector('.lArmada').style.display = opc ? 'flex' : 'none';
+      const prod = p && p.maquina && (!opc || armada);
+      f.querySelector('.ayuda').textContent = 'Valor total: ' + pesos2(v) + (p ? ' · Precio de lista ' + pesos2(p.precio_lista).replace(',00', '') + ' con IVA' + (prod ? ' · Producción: ' + p.maquina : opc ? ' · Desarmada: no pasa por producción' : ' · No pasa por producción') : '');
     });
     const tr = numCo($('valor_transporte').value);
     const total = sub + Object.values(ivas).reduce((a, b) => a + b, 0) + tr;

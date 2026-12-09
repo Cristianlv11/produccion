@@ -265,6 +265,8 @@ from routers.repetidos import router as repetidos_router
 app.include_router(repetidos_router)
 from routers.avisos import router as avisos_router
 app.include_router(avisos_router)
+from routers.laminas import router as laminas_router
+app.include_router(laminas_router)
 app.include_router(excel_ops_router)
 app.include_router(auth_views_router)
 
@@ -446,6 +448,8 @@ def startup():
     asegurar_schema_repetidos(c)
     from routers.avisos import asegurar_schema_avisos
     asegurar_schema_avisos(c)
+    from routers.laminas import asegurar_schema_laminas
+    asegurar_schema_laminas(c)
 
     c.execute("""
     CREATE TABLE IF NOT EXISTS tickets(

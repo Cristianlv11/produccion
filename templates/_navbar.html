@@ -18,6 +18,7 @@
         {{ item("/panel", "Producción", none) }}
         {{ item("/produccion_en_proceso", "En proceso", none) }}
         {{ item("/terminados", "Terminados", none) }}
+        {{ item("/laminas", "Láminas", ["/laminas"]) }}
         {{ item("/metricas_operarios", "Métricas", ["/metricas"]) }}
         {{ item("/bonos", "Bonos", ["/bonos"]) }}
         {{ item("/ventas", "Ventas", ["/ventas"]) }}
@@ -30,6 +31,7 @@
         {{ item("/inventario", "Materiales", none) }}
         {{ item("/inventario/pedidos", "Pedidos", ["/inventario/pedidos"]) }}
         {{ item("/inventario/fundicion", "Fundición y mecanizado", none) }}
+        {{ item("/laminas", "Láminas", ["/laminas"]) }}
         {{ item("/terminados", "Terminados", none) }}
         {{ item("/inventario/movimientos", "Movimientos", none) }}
         {{ item("/inventario/herramientas", "Herramientas", none) }}
@@ -57,6 +59,7 @@
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "supervisor" %}
         <a href="/produccion_en_proceso">Producto en proceso</a>
+        <a href="/laminas">Láminas</a>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "jefe_tickets" %}
         <a href="/tickets/admin">Panel de Tickets</a>

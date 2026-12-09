@@ -1,0 +1,440 @@
+{% extends "base.html" %}
+
+{% block content %}
+<link rel="stylesheet" href="/static/inventario.css?v=20261130b">
+<style>
+  .lam-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 18px; }
+  .lam-tabs a { padding:10px 16px; border-radius:999px; background:#eef2ee; color:#1f2937; text-decoration:none; font-weight:600; }
+  .lam-tabs a.activo { background:#2e7d32; color:#fff; }
+  .lam-maq { background:#fff; border:1px solid #e5e7eb; border-radius:14px; padding:14px 16px; margin-bottom:16px; }
+  .lam-maq-cab { display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:8px; }
+  .lam-maq-cab h2 { margin:0; font-size:1.15rem; }
+  .lam-n { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .lam-n input { width:80px; min-height:44px; font-size:1.1rem; text-align:center; border:1px solid #cbd5e1; border-radius:10px; }
+  .lam-resumen { margin:4px 0 10px; font-weight:600; }
+  .lam-ok { color:#166534; } .lam-falta { color:#b45309; }
+  .lam-tabla { width:100%; border-collapse:collapse; font-size:.95rem; }
+  .lam-tabla th, .lam-tabla td { padding:8px 6px; border-bottom:1px solid #f1f5f9; text-align:left; vertical-align:middle; }
+  .lam-tabla th { font-size:.8rem; color:#64748b; font-weight:600; }
+  .lam-tabla .num { text-align:right; white-space:nowrap; }
+  .lam-tabla .rojo { color:#b91c1c; font-weight:700; } .lam-tabla .verde { color:#166534; }
+  .lam-chip { display:inline-block; padding:2px 8px; border-radius:999px; background:#f1f5f9; font-size:.8rem; color:#334155; }
+  .lam-checks { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:6px; max-height:220px; overflow:auto;
+                border:1px solid #e5e7eb; border-radius:10px; padding:8px; }
+  .lam-checks label { display:flex; gap:8px; align-items:center; font-weight:500; margin:0; }
+  .lam-checks input { width:22px; height:22px; }
+  .lam-lineas { display:flex; flex-direction:column; gap:6px; max-height:46vh; overflow:auto; margin-top:6px; }
+  .lam-linea { display:grid; grid-template-columns:1fr 96px; gap:8px; align-items:center; padding:6px 8px; border:1px solid #f1f5f9; border-radius:10px; }
+  .lam-linea input { min-height:44px; font-size:1.1rem; text-align:center; }
+  .lam-linea small { color:#64748b; display:block; }
+  .lam-corte { display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; padding:12px; border:1px solid #e5e7eb;
+               border-radius:12px; background:#fff; margin-bottom:8px; }
+  .lam-corte.pendiente { border-color:#f59e0b; background:#fffbeb; }
+  .lam-acciones { display:flex; gap:8px; flex-wrap:wrap; }
+  @media (max-width: 640px) { .lam-tabla .ocultar-cel { display:none; } }
+</style>
+
+{% set titulos = {"falta": ("📋", "¿Qué falta?"), "corte": ("🔥", "Corte láser"), "plegado": ("📐", "Plegado"),
+                  "piezas": ("🧩", "Piezas por máquina"), "historial": ("🕑", "Historial")} %}
+<div class="inv">
+  <div class="inv-cabeza">
+    <div>
+      <h1>{{ titulos[vista][0] }} Láminas · {{ titulos[vista][1] }}</h1>
+      <p class="inv-sub">
+        {% if vista == 'falta' %}Para cuántas máquinas alcanza lo cortado y plegado, y qué falta. Por defecto se usan las órdenes abiertas; puede cambiar el número.
+        {% elif vista == 'corte' %}Cada lámina que se corta en la láser. Las piezas se pueden anotar en el momento o después, con el reporte de la láser.
+        {% elif vista == 'plegado' %}Lo que se pliega pasa de «cortadas» a «plegadas».
+        {% elif vista == 'piezas' %}Las piezas de lámina de cada máquina. Se llenan una vez (a mano o con la plantilla de Excel) y aquí se corrige el conteo.
+        {% else %}Todo lo que se ha registrado de cortes, plegados, ensambles y ajustes.{% endif %}
+      </p>
+    </div>
+    <div class="inv-acciones">
+      {% if vista == 'corte' %}<button class="inv-btn primario" id="btnCorte">＋ Registrar corte</button>
+      {% elif vista == 'plegado' %}<button class="inv-btn primario" id="btnPlegado">＋ Registrar plegado</button>
+      {% elif vista == 'piezas' %}
+        <a class="inv-btn suave" href="/laminas/plantilla.xlsx">⬇️ Plantilla de Excel</a>
+        <button class="inv-btn suave" id="btnSubir">⬆️ Subir Excel</button>
+        <button class="inv-btn primario" id="btnPieza">＋ Pieza</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <nav class="lam-tabs" aria-label="Secciones de láminas">
+    {% for clave, href in [("falta", "/laminas"), ("corte", "/laminas/corte"), ("plegado", "/laminas/plegado"), ("piezas", "/laminas/piezas"), ("historial", "/laminas/historial")] %}
+    <a href="{{ href }}" {% if vista == clave %}class="activo" aria-current="page"{% endif %}>{{ titulos[clave][0] }} {{ titulos[clave][1] }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if not piezas and vista != 'historial' %}
+  <div class="inv-vacio" style="margin-bottom:16px">
+    Todavía no hay piezas de lámina en el catálogo. Empiece en <a href="/laminas/piezas">🧩 Piezas por máquina</a>:
+    descargue la plantilla de Excel, llénela con las piezas de cada máquina y súbala.
+  </div>
+  {% endif %}
+
+  <div id="contenido"></div>
+
+  {% if vista == 'corte' %}
+  <h2 style="margin:8px 0 10px">Cortes registrados</h2>
+  {% if not cortes %}<div class="inv-vacio">Sin cortes todavía.</div>{% endif %}
+  <div id="listaCortes"></div>
+  {% endif %}
+
+  {% if vista == 'historial' %}
+  {% if not movs %}<div class="inv-vacio">Sin movimientos todavía.</div>{% else %}
+  <div class="section" style="padding:8px"><div class="table-container" style="overflow-x:auto">
+    <table class="data-table">
+      <thead><tr><th>Fecha</th><th>Máquina</th><th>Pieza</th><th>Movimiento</th><th class="num">Cantidad</th><th>Operario</th><th>Nota</th><th>Usuario</th></tr></thead>
+      <tbody>
+      {% for m in movs %}
+        <tr><td>{{ m.fecha }}</td><td>{{ m.maquina }}</td><td>{{ m.pieza }} <small class="muted">{{ m.lamina }}</small></td><td>{{ m.tipo }}</td>
+          <td class="num"><b>{{ fmt(m.cantidad) }}</b></td><td>{{ m.operario }}</td><td><small>{{ m.nota }}</small></td><td><small>{{ m.usuario }}</small></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+  {% endif %}
+  {% endif %}
+</div>
+
+<datalist id="dlMateriales">{% for m in materiales %}<option value="{{ m }}">{% endfor %}</datalist>
+
+<!-- Corte -->
+<dialog class="inv-dialog" id="dlgCorte">
+  <form method="dialog" id="formCorte">
+    <h2 id="corteTitulo">🔥 Registrar corte</h2>
+    <div class="fila2">
+      <label>Fecha<input type="date" id="kFecha" value="{{ hoy }}"></label>
+      <label>Operario de la láser<input id="kOperario" placeholder="Nombre"></label>
+    </div>
+    <div class="fila2">
+      <label>Material<input id="kMaterial" list="dlMateriales" placeholder="Acero inoxidable"></label>
+      <label>Calibre<input id="kCalibre" placeholder="Ej.: 16"></label>
+    </div>
+    <label>¿Cuántas láminas?<input id="kLaminas" inputmode="decimal" placeholder="Ej.: 1"></label>
+    <label style="margin-bottom:4px">¿Para qué máquinas salió el corte?</label>
+    <div class="lam-checks" id="kMaquinas"></div>
+    <h3 style="margin:14px 0 2px; font-size:1rem">Piezas que salieron <small style="font-weight:400; color:#64748b">(opcional: se pueden anotar después)</small></h3>
+    <label style="display:flex; gap:8px; align-items:center; font-weight:500"><input type="checkbox" id="kTodas" style="width:20px;height:20px"> Ver también piezas de otro material o calibre</label>
+    <p class="sub" id="kYa" style="margin:4px 0"></p>
+    <div class="lam-lineas" id="kPiezas"></div>
+    <label>Nota (opcional)<input id="kNota"></label>
+    <div class="error" id="kError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Plegado -->
+<dialog class="inv-dialog" id="dlgPlegado">
+  <form method="dialog" id="formPlegado">
+    <h2>📐 Registrar plegado</h2>
+    <label>Máquina<select id="gMaquina"></select></label>
+    <div class="fila2">
+      <label>Fecha<input type="date" id="gFecha" value="{{ hoy }}"></label>
+      <label>¿Quién plegó?<input id="gOperario" placeholder="Nombre"></label>
+    </div>
+    <div class="lam-lineas" id="gPiezas"></div>
+    <label>Nota (opcional)<input id="gNota"></label>
+    <div class="error" id="gError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Pieza -->
+<dialog class="inv-dialog" id="dlgPieza">
+  <form method="dialog" id="formPieza">
+    <h2 id="pTitulo">Pieza nueva</h2>
+    <label>Máquina<select id="pMaquina" required></select></label>
+    <label>Pieza<input id="pNombre" required placeholder="Ej.: Tapa lateral"></label>
+    <div class="fila2">
+      <label>Material<input id="pMaterial" list="dlMateriales"></label>
+      <label>Calibre<input id="pCalibre" placeholder="Ej.: 16"></label>
+    </div>
+    <div class="fila2">
+      <label>¿Cuántas lleva cada máquina?<input id="pPor" inputmode="decimal" value="1"></label>
+      <label style="display:flex; gap:8px; align-items:center; margin-top:22px"><input type="checkbox" id="pPliega" checked style="width:22px;height:22px"> Se pliega</label>
+    </div>
+    <label>Nota<input id="pNota"></label>
+    <div id="pConteo">
+      <h3 style="margin:12px 0 2px; font-size:1rem">🔢 Conteo de hoy</h3>
+      <p class="sub" style="margin:0 0 6px">Si contó las piezas, escriba lo que hay de verdad (queda como ajuste en el historial).</p>
+      <div class="fila2">
+        <label>Cortadas sin plegar<input id="pCortadas" inputmode="decimal"></label>
+        <label>Plegadas<input id="pPlegadas" inputmode="decimal"></label>
+      </div>
+      <label style="display:flex; gap:8px; align-items:center"><input type="checkbox" id="pQuitar" style="width:22px;height:22px"> Quitar del catálogo</label>
+    </div>
+    <div class="error" id="pError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Ensamble -->
+<dialog class="inv-dialog" id="dlgEnsamble">
+  <form method="dialog" id="formEnsamble">
+    <h2>🔧 Se armaron máquinas</h2>
+    <p class="sub" id="eMaquina"></p>
+    <p class="sub">Salen del conteo las piezas que lleva cada máquina (de «plegadas», o de «cortadas» si no se pliegan).</p>
+    <div class="fila2">
+      <label>¿Cuántas máquinas?<input id="eCant" class="grande" inputmode="numeric" value="1"></label>
+      <label>Fecha<input type="date" id="eFecha" value="{{ hoy }}"></label>
+    </div>
+    <div class="error" id="eError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Descontar piezas</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Subir Excel -->
+<dialog class="inv-dialog" id="dlgSubir">
+  <form method="dialog" id="formSubir">
+    <h2>⬆️ Subir Excel de piezas</h2>
+    <p class="sub">Use la plantilla de la app. Las piezas que ya existen (misma máquina y nombre) se actualizan y las nuevas se crean.
+      Si llenó las columnas del conteo de hoy, el conteo queda así.</p>
+    <input type="file" id="sArchivo" accept=".xlsx" required>
+    <div class="error" id="sError"></div>
+    <div id="sResultado" class="sub"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cerrar</button>
+      <button type="submit" class="inv-btn primario" id="sBoton">Subir</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const VISTA = {{ vista|tojson }};
+  const MAQ = {{ maquinas|tojson }};
+  const PIEZAS = {{ piezas|tojson }};
+  const ORDENES = {{ ordenes|tojson }};
+  const CORTES = {{ cortes|tojson }};
+  const nombreMaq = Object.fromEntries(MAQ.map(m => [m.id, m.nombre]));
+  const n = v => (Math.round(v * 100) / 100).toLocaleString('es-CO');
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const lamina = p => [p.material, p.calibre && 'cal. ' + p.calibre].filter(Boolean).join(' · ');
+  const clave = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  async function post(url, datos) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    return { ok: r.ok, datos: j, error: j.detail || (r.ok ? '' : 'No se pudo guardar (' + r.status + ')') };
+  }
+  const porMaquina = {};
+  PIEZAS.forEach(p => (porMaquina[p.maquina_id] = porMaquina[p.maquina_id] || []).push(p));
+  const maqsConPiezas = MAQ.filter(m => porMaquina[m.id]);
+  const opcionesMaq = (todas, elegida) => (todas ? MAQ : maqsConPiezas).map(m => '<option value="' + m.id + '"' + (m.id == elegida ? ' selected' : '') + '>' + esc(m.nombre) + '</option>').join('');
+
+  // ---------- ¿Qué falta? ----------
+  function faltante(p, cant) {
+    const necesita = p.por_maquina * cant;
+    const cortar = Math.max(0, necesita - p.cortadas - (p.se_pliega ? p.plegadas : 0));
+    const plegar = p.se_pliega ? Math.max(0, necesita - p.plegadas) : 0;
+    return { necesita, cortar, plegar };
+  }
+  function pintarMaquinaFalta(caja, m) {
+    const cant = Number(caja.querySelector('.lam-n input').value) || 0;
+    const ps = porMaquina[m.id];
+    const grupos = {}; let plegar = 0;
+    const filas = ps.map(p => {
+      const f = faltante(p, cant);
+      if (f.cortar > 0) { const g = lamina(p) || 'Sin material'; grupos[g] = (grupos[g] || 0) + f.cortar; }
+      plegar += f.plegar;
+      return '<tr><td>' + esc(p.nombre) + '<br><span class="lam-chip">' + esc(lamina(p) || 'sin material') + '</span></td>' +
+        '<td class="num ocultar-cel">' + n(f.necesita) + '</td><td class="num ocultar-cel">' + n(p.cortadas) + '</td><td class="num ocultar-cel">' + (p.se_pliega ? n(p.plegadas) : '—') + '</td>' +
+        '<td class="num ' + (f.cortar ? 'rojo' : 'verde') + '">' + (f.cortar ? n(f.cortar) : '✔') + '</td>' +
+        '<td class="num ' + (f.plegar ? 'rojo' : 'verde') + '">' + (p.se_pliega ? (f.plegar ? n(f.plegar) : '✔') : '—') + '</td></tr>';
+    }).join('');
+    const faltaCorte = Object.keys(grupos);
+    caja.querySelector('.lam-resumen').innerHTML = !cant ? '<span class="muted">Escriba para cuántas máquinas.</span>' :
+      (faltaCorte.length ? '<span class="lam-falta">✂️ Falta cortar: ' + faltaCorte.map(g => esc(g) + ' (' + n(grupos[g]) + ' piezas)').join(' · ') + '</span>'
+                         : '<span class="lam-ok">✔ Corte completo para ' + cant + '</span>') +
+      '<br>' + (plegar ? '<span class="lam-falta">📐 Faltan ' + n(plegar) + ' piezas por plegar</span>' : '<span class="lam-ok">✔ Plegado completo</span>');
+    caja.querySelector('tbody').innerHTML = filas;
+  }
+  function vistaFalta() {
+    const cont = $('contenido');
+    const conOrdenes = maqsConPiezas.filter(m => ORDENES[m.id]);
+    const sin = maqsConPiezas.filter(m => !ORDENES[m.id]);
+    const caja = (m, cant) => {
+      const d = document.createElement('section'); d.className = 'lam-maq';
+      d.innerHTML = '<div class="lam-maq-cab"><h2>' + esc(m.nombre) + '</h2><label class="lam-n">Para <input inputmode="numeric" value="' + cant + '"> máquina(s)' +
+        (ORDENES[m.id] ? ' <small class="muted" style="font-weight:400">(' + ORDENES[m.id] + ' en órdenes abiertas)</small>' : '') + '</label></div>' +
+        '<div class="lam-resumen"></div><div style="overflow-x:auto"><table class="lam-tabla"><thead><tr><th>Pieza</th><th class="num ocultar-cel">Necesita</th>' +
+        '<th class="num ocultar-cel">Cortadas</th><th class="num ocultar-cel">Plegadas</th><th class="num">Falta cortar</th><th class="num">Falta plegar</th></tr></thead><tbody></tbody></table></div>';
+      d.querySelector('.lam-n input').addEventListener('input', () => pintarMaquinaFalta(d, m));
+      cont.appendChild(d); pintarMaquinaFalta(d, m);
+    };
+    conOrdenes.forEach(m => caja(m, ORDENES[m.id]));
+    if (sin.length) {
+      const t = document.createElement('details'); t.style.marginTop = '8px';
+      t.innerHTML = '<summary style="cursor:pointer; font-weight:600; padding:8px 0">Máquinas sin órdenes abiertas (' + sin.length + ')</summary>';
+      cont.appendChild(t);
+      t.addEventListener('toggle', () => { if (t.open && !t.dataset.listo) { t.dataset.listo = 1; sin.forEach(m => { caja(m, 1); t.appendChild(cont.lastChild); }); } });
+    }
+  }
+
+  // ---------- Corte ----------
+  let corteId = null;
+  function piezasCorte() {
+    const ids = [...$('kMaquinas').querySelectorAll('input:checked')].map(i => Number(i.value));
+    const mat = clave($('kMaterial').value), cal = clave($('kCalibre').value), todas = $('kTodas').checked;
+    const ps = PIEZAS.filter(p => ids.includes(p.maquina_id) &&
+      (todas || ((!mat || clave(p.material) === mat || !p.material) && (!cal || clave(p.calibre) === cal || !p.calibre))));
+    const previas = {};
+    [...$('kPiezas').querySelectorAll('input')].forEach(i => { if (i.value) previas[i.dataset.id] = i.value; });
+    $('kPiezas').innerHTML = !ids.length ? '<p class="sub">Marque primero las máquinas.</p>' : !ps.length ?
+      '<p class="sub">No hay piezas de esas máquinas con ese material y calibre. Marque «Ver también…» o revise el catálogo.</p>' :
+      ps.map(p => '<div class="lam-linea"><span><b>' + esc(p.nombre) + '</b><small>' + esc(nombreMaq[p.maquina_id]) + ' · ' + esc(lamina(p) || 'sin material') +
+        ' · hay ' + n(p.cortadas) + ' cortadas</small></span><input inputmode="decimal" placeholder="0" data-id="' + p.id + '" value="' + esc(previas[p.id] || '') + '"></div>').join('');
+  }
+  function abrirCorte(k) {
+    corteId = k ? k.id : null;
+    $('corteTitulo').textContent = k ? (k.detallado ? '🔥 Agregar piezas al corte' : '🔥 Anotar piezas del corte') : '🔥 Registrar corte';
+    $('kFecha').value = k ? k.fecha : '{{ hoy }}'; $('kOperario').value = k ? k.operario : ''; $('kMaterial').value = k ? k.material : '';
+    $('kCalibre').value = k ? k.calibre : ''; $('kLaminas').value = k && k.laminas != null ? k.laminas : ''; $('kNota').value = k ? k.nota : '';
+    $('kTodas').checked = false; $('kError').textContent = '';
+    $('kYa').textContent = k && k.piezas ? 'Ya se anotaron ' + n(k.piezas) + ' piezas de este corte; lo que escriba ahora se suma.' : '';
+    $('kMaquinas').innerHTML = maqsConPiezas.concat(MAQ.filter(m => !porMaquina[m.id] && k && k.maquina_ids.includes(m.id)))
+      .map(m => '<label><input type="checkbox" value="' + m.id + '"' + (k && k.maquina_ids.includes(m.id) ? ' checked' : '') + '> ' + esc(m.nombre) + '</label>').join('')
+      || '<span class="sub">Primero agregue piezas al catálogo.</span>';
+    $('kPiezas').innerHTML = '';
+    piezasCorte(); $('dlgCorte').showModal();
+  }
+  ['kMaterial', 'kCalibre'].forEach(id => $(id).addEventListener('input', piezasCorte));
+  $('kTodas').addEventListener('change', piezasCorte);
+  $('kMaquinas').addEventListener('change', piezasCorte);
+  $('formCorte').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await post('/laminas/corte', { id: corteId, fecha: $('kFecha').value, operario: $('kOperario').value, material: $('kMaterial').value,
+      calibre: $('kCalibre').value, laminas: $('kLaminas').value, nota: $('kNota').value,
+      maquina_ids: [...$('kMaquinas').querySelectorAll('input:checked')].map(i => i.value),
+      piezas: [...$('kPiezas').querySelectorAll('input')].map(i => ({ pieza_id: i.dataset.id, cantidad: i.value })) });
+    if (r.ok) location.reload(); else $('kError').textContent = r.error;
+  });
+  function vistaCorte() {
+    const l = $('listaCortes');
+    CORTES.forEach(k => {
+      const d = document.createElement('div'); d.className = 'lam-corte' + (k.detallado ? '' : ' pendiente');
+      d.innerHTML = '<div><b>' + k.fecha_txt + ' · ' + esc([k.material, k.calibre && 'cal. ' + k.calibre].filter(Boolean).join(' · ') || 'Lámina') +
+        (k.laminas ? ' · ' + n(k.laminas) + ' lámina(s)' : '') + '</b><br><small>Para: ' + esc(k.maquina_ids.map(i => nombreMaq[i]).join(', ')) +
+        (k.operario ? ' · ' + esc(k.operario) : '') + (k.nota ? ' · ' + esc(k.nota) : '') + '</small><br>' +
+        (k.detallado ? '<small class="lam-ok">✔ ' + n(k.piezas) + ' piezas anotadas</small>' : '<small class="lam-falta">⏳ Falta anotar las piezas</small>') + '</div>' +
+        '<div class="lam-acciones"><button class="inv-btn ' + (k.detallado ? 'suave' : 'primario') + '" type="button">' + (k.detallado ? '＋ Piezas' : '✏️ Anotar piezas') + '</button>' +
+        (k.detallado ? '' : '<button class="inv-btn suave" type="button" aria-label="Borrar">🗑️</button>') + '</div>';
+      const b = d.querySelectorAll('button');
+      b[0].onclick = () => abrirCorte(k);
+      if (b[1]) b[1].onclick = async () => { if (!confirm('¿Borrar este corte?')) return; const r = await post('/laminas/corte/' + k.id + '/borrar', {}); if (r.ok) location.reload(); else alert(r.error); };
+      l.appendChild(d);
+    });
+  }
+
+  // ---------- Plegado ----------
+  function piezasPlegado() {
+    const ps = (porMaquina[$('gMaquina').value] || []).filter(p => p.se_pliega);
+    $('gPiezas').innerHTML = ps.length ? ps.map(p => '<div class="lam-linea"><span><b>' + esc(p.nombre) + '</b><small>' + esc(lamina(p) || 'sin material') +
+      ' · cortadas sin plegar: ' + n(p.cortadas) + ' · plegadas: ' + n(p.plegadas) + '</small></span><input inputmode="decimal" placeholder="0" data-id="' + p.id + '"></div>').join('')
+      : '<p class="sub">Esta máquina no tiene piezas que se plieguen en el catálogo.</p>';
+  }
+  function abrirPlegado(mid) {
+    $('gMaquina').innerHTML = opcionesMaq(false, mid); $('gError').textContent = ''; piezasPlegado(); $('dlgPlegado').showModal();
+  }
+  $('gMaquina').addEventListener('change', piezasPlegado);
+  $('formPlegado').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await post('/laminas/plegado', { fecha: $('gFecha').value, operario: $('gOperario').value, nota: $('gNota').value,
+      piezas: [...$('gPiezas').querySelectorAll('input')].map(i => ({ pieza_id: i.dataset.id, cantidad: i.value })) });
+    if (r.ok) location.reload(); else $('gError').textContent = r.error;
+  });
+  function vistaPlegado() {
+    const cont = $('contenido');
+    maqsConPiezas.forEach(m => {
+      const ps = porMaquina[m.id].filter(p => p.se_pliega);
+      if (!ps.length) return;
+      const d = document.createElement('section'); d.className = 'lam-maq';
+      d.innerHTML = '<div class="lam-maq-cab"><h2>' + esc(m.nombre) + '</h2><button class="inv-btn primario" type="button">📐 Registrar plegado</button></div>' +
+        '<div style="overflow-x:auto"><table class="lam-tabla"><thead><tr><th>Pieza</th><th class="num">Cortadas sin plegar</th><th class="num">Plegadas</th></tr></thead><tbody>' +
+        ps.map(p => '<tr><td>' + esc(p.nombre) + ' <span class="lam-chip">' + esc(lamina(p) || 'sin material') + '</span></td><td class="num' + (p.cortadas < 0 ? ' rojo' : '') + '">' + n(p.cortadas) +
+          '</td><td class="num' + (p.plegadas < 0 ? ' rojo' : '') + '">' + n(p.plegadas) + '</td></tr>').join('') + '</tbody></table></div>';
+      d.querySelector('button').onclick = () => abrirPlegado(m.id);
+      cont.appendChild(d);
+    });
+  }
+
+  // ---------- Piezas ----------
+  let piezaId = null;
+  function abrirPieza(p, mid) {
+    piezaId = p ? p.id : null; $('pTitulo').textContent = p ? 'Editar pieza' : 'Pieza nueva';
+    $('pMaquina').innerHTML = opcionesMaq(true, p ? p.maquina_id : mid);
+    $('pNombre').value = p ? p.nombre : ''; $('pMaterial').value = p ? p.material : ''; $('pCalibre').value = p ? p.calibre : '';
+    $('pPor').value = p ? p.por_maquina : 1; $('pPliega').checked = p ? p.se_pliega : true; $('pNota').value = p ? p.nota : '';
+    $('pCortadas').value = p ? p.cortadas : ''; $('pPlegadas').value = p ? p.plegadas : ''; $('pQuitar').checked = false;
+    $('pQuitar').parentElement.style.display = p ? 'flex' : 'none'; $('pError').textContent = ''; $('dlgPieza').showModal();
+  }
+  $('formPieza').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await post('/laminas/pieza', { id: piezaId, maquina_id: $('pMaquina').value, nombre: $('pNombre').value, material: $('pMaterial').value,
+      calibre: $('pCalibre').value, por_maquina: $('pPor').value, se_pliega: $('pPliega').checked, nota: $('pNota').value, quitar: $('pQuitar').checked });
+    if (!r.ok) { $('pError').textContent = r.error; return; }
+    if ($('pCortadas').value !== '' || $('pPlegadas').value !== '') {
+      const r2 = await post('/laminas/pieza/' + r.datos.id + '/conteo', { cortadas: $('pCortadas').value, plegadas: $('pPlegadas').value });
+      if (!r2.ok) { $('pError').textContent = r2.error; return; }
+    }
+    location.reload();
+  });
+  let ensambleMaq = null;
+  $('formEnsamble').addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = await post('/laminas/ensamble', { maquina_id: ensambleMaq, cantidad: $('eCant').value, fecha: $('eFecha').value });
+    if (r.ok) location.reload(); else $('eError').textContent = r.error;
+  });
+  function vistaPiezas() {
+    const cont = $('contenido');
+    maqsConPiezas.forEach(m => {
+      const d = document.createElement('section'); d.className = 'lam-maq';
+      d.innerHTML = '<div class="lam-maq-cab"><h2>' + esc(m.nombre) + ' <small class="muted" style="font-weight:400">· ' + porMaquina[m.id].length + ' piezas</small></h2>' +
+        '<div class="lam-acciones"><button class="inv-btn suave" type="button">＋ Pieza</button><button class="inv-btn suave" type="button">🔧 Se armaron máquinas</button></div></div>' +
+        '<div style="overflow-x:auto"><table class="lam-tabla"><thead><tr><th>Pieza</th><th>Lámina</th><th class="num">Por máquina</th><th class="num">Cortadas</th><th class="num">Plegadas</th><th></th></tr></thead><tbody>' +
+        porMaquina[m.id].map(p => '<tr><td>' + esc(p.nombre) + (p.se_pliega ? '' : ' <span class="lam-chip">no se pliega</span>') + (p.nota ? '<br><small class="muted">' + esc(p.nota) + '</small>' : '') + '</td>' +
+          '<td>' + esc(lamina(p)) + '</td><td class="num">' + n(p.por_maquina) + '</td><td class="num' + (p.cortadas < 0 ? ' rojo' : '') + '">' + n(p.cortadas) + '</td>' +
+          '<td class="num' + (p.plegadas < 0 ? ' rojo' : '') + '">' + (p.se_pliega ? n(p.plegadas) : '—') + '</td>' +
+          '<td><button class="inv-btn suave editar" type="button" data-id="' + p.id + '" aria-label="Editar" style="min-height:36px; padding:0 10px">✏️</button></td></tr>').join('') +
+        '</tbody></table></div>';
+      const b = d.querySelectorAll('.lam-acciones button');
+      b[0].onclick = () => abrirPieza(null, m.id);
+      b[1].onclick = () => { ensambleMaq = m.id; $('eMaquina').textContent = m.nombre; $('eError').textContent = ''; $('dlgEnsamble').showModal(); };
+      d.querySelectorAll('.editar').forEach(x => x.onclick = () => abrirPieza(PIEZAS.find(p => p.id == x.dataset.id)));
+      cont.appendChild(d);
+    });
+  }
+  $('formSubir').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = $('sArchivo').files[0]; if (!f) return;
+    const fd = new FormData(); fd.append('archivo', f);
+    $('sBoton').disabled = true; $('sError').textContent = ''; $('sResultado').textContent = 'Subiendo…';
+    const r = await fetch('/laminas/importar', { method: 'POST', body: fd });
+    let j = {}; try { j = await r.json(); } catch (x) {}
+    $('sBoton').disabled = false;
+    if (!r.ok) { $('sResultado').textContent = ''; $('sError').textContent = j.detail || 'No se pudo subir'; return; }
+    $('sResultado').innerHTML = '✔ ' + j.creadas + ' piezas nuevas y ' + j.actualizadas + ' actualizadas.' +
+      (j.errores.length ? '<br><b>Filas que no se cargaron:</b><br>' + j.errores.map(esc).join('<br>') : '') +
+      '<br><a href="/laminas/piezas">Ver las piezas</a>';
+  });
+
+  if (VISTA === 'falta') vistaFalta();
+  if (VISTA === 'corte') { vistaCorte(); $('btnCorte').onclick = () => abrirCorte(null); }
+  if (VISTA === 'plegado') { vistaPlegado(); $('btnPlegado').onclick = () => abrirPlegado(maqsConPiezas[0] && maqsConPiezas[0].id); }
+  if (VISTA === 'piezas') { vistaPiezas(); $('btnPieza').onclick = () => abrirPieza(null); $('btnSubir').onclick = () => { $('sResultado').textContent = ''; $('sError').textContent = ''; $('dlgSubir').showModal(); }; }
+})();
+</script>
+{% endblock %}
