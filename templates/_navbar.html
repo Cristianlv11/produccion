@@ -16,6 +16,7 @@
         {% if request and request.session.get("role") == "admin" %}
         {{ item("/", "Inicio", none) }}
         {{ item("/panel", "Producción", none) }}
+        {{ item("/ventas/por_cliente", "Pedidos por cliente", none) }}
         {{ item("/produccion_en_proceso", "En proceso", none) }}
         {{ item("/terminados", "Terminados", none) }}
         {{ item("/laminas", "Láminas", ["/laminas"]) }}
@@ -31,6 +32,7 @@
         {% elif request and request.session.get("role") == "jefe_produccion" %}
         {{ item("/", "Inicio", none) }}
         {{ item("/panel", "Producción", none) }}
+        {{ item("/ventas/por_cliente", "Pedidos por cliente", none) }}
         {{ item("/produccion_en_proceso", "En proceso", none) }}
         {{ item("/terminados", "Terminados", none) }}
         {{ item("/laminas", "Láminas", ["/laminas"]) }}

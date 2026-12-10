@@ -15,7 +15,8 @@
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      <a class="v-migas" href="/ventas/cotizaciones?ver={{ 'pedidos' if q.estado == 'abierta' and pedido else 'abiertas' if q.estado == 'abierta' else 'perdidas' if q.estado == 'perdida' else 'despachadas' if q.despachada else 'ventas' }}">&larr; Cotizaciones y pedidos</a>
+      {% if request.session.get('role') == 'jefe_produccion' %}<a class="v-migas" href="/ventas/por_cliente">&larr; Pedidos por cliente</a>{% else %}
+      <a class="v-migas" href="/ventas/cotizaciones?ver={{ 'pedidos' if q.estado == 'abierta' and pedido else 'abiertas' if q.estado == 'abierta' else 'perdidas' if q.estado == 'perdida' else 'despachadas' if q.despachada else 'ventas' }}">&larr; Cotizaciones y pedidos</a>{% endif %}
       <h1>{% if pedido %}📦 Pedido N.º{% else %}🧾 Cotización N.º{% endif %} {{ q.numero }}{% if q.cliente %} · {{ q.cliente.nombre }}{% endif %}</h1>
       <p class="inv-sub">
         {% if q.estado == 'abierta' %}<span class="chip gris">Abierta</span>

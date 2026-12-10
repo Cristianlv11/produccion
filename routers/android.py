@@ -203,11 +203,13 @@ _LAMINAS = {"clave": "laminas", "titulo": "Láminas", "descripcion": "Corte lás
             "icono": "📄", "tipo": "web", "destino": "/laminas"}
 _SEGUIMIENTO = {"clave": "seguimiento", "titulo": "Seguimiento de pedidos", "descripcion": "Qué está en producción y qué falta por despachar",
                 "icono": "📦", "tipo": "web", "destino": "/seguimiento"}
+_POR_CLIENTE = {"clave": "por_cliente", "titulo": "Pedidos por cliente", "descripcion": "Ventas sin despachar de cada cliente y cómo va cada máquina",
+                "icono": "👥", "tipo": "web", "destino": "/ventas/por_cliente"}
 MODULOS_APP = {
     "operario": [{"clave": "registro", "titulo": "Mi registro", "descripcion": "Registrar mis actividades", "icono": "⏱️",
                   "tipo": "nativo", "destino": "registro"}],
     "supervisor": [_PRODUCCION, _LAMINAS],
-    "jefe_produccion": [_PRODUCCION, _ORDENES, _TERMINADOS, _LAMINAS, _INVENTARIO],
+    "jefe_produccion": [_PRODUCCION, _ORDENES, _POR_CLIENTE, _TERMINADOS, _LAMINAS, _INVENTARIO],
     "admin": [_PRODUCCION, _ORDENES, _TERMINADOS, _LAMINAS, _INVENTARIO, _COMPRAS, _VENTAS],
     "inventario": [_INVENTARIO, _COMPRAS, _TERMINADOS, _LAMINAS],
     "compras": [_COMPRAS],

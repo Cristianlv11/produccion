@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+  .pc-cliente { background: #fff; border: 1px solid var(--inv-borde); border-radius: 18px; padding: 16px; margin-bottom: 14px; }
+  .pc-cliente.atrasada { border-color: #fca5a5; }
+  .pc-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pc-cab h2 { margin: 0; font-size: 1.25rem; }
+  .pc-cab small { color: var(--inv-gris); }
+  .pc-barra { height: 10px; border-radius: 999px; background: #eef2ea; overflow: hidden; margin: 10px 0 4px; }
+  .pc-barra span { display: block; height: 100%; background: var(--inv-verde); }
+  .pc-venta { border-top: 1px solid #eef2ea; padding: 12px 0 4px; margin-top: 10px; }
+  .pc-venta-cab { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+  .pc-venta-cab a { font-weight: 800; color: inherit; }
+  .pc-linea { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; padding: 6px 0; }
+  .pc-linea b { flex: 1 1 220px; }
+</style>
+<div class="inv">
+  <a class="v-migas" href="{{ '/ventas' if request.session.get('role') == 'ventas' else '/panel' }}">&larr; {{ 'Inicio' if request.session.get('role') == 'ventas' else 'Producción' }}</a>
+  <div class="v-titulo">
+    <div>
+      <h1>👥 Pedidos por cliente</h1>
+      <p class="inv-sub">Las ventas que faltan por despachar, juntas por cliente, y cómo va cada máquina en producción.</p>
+    </div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <form class="barra-acc" method="get"><input name="buscar" value="{{ buscar }}" class="inv-btn" style="flex:1; min-width:220px; font-weight:400" placeholder="Buscar cliente o municipio">
+    <button class="inv-btn suave">Buscar</button>{% if buscar %}<a class="inv-btn suave" href="?">Ver todos</a>{% endif %}</form>
+
+  {% if not clientes %}<div class="vacio">{{ 'No encontré ventas de ese cliente.' if buscar else 'No hay ventas pendientes por despachar.' }}</div>{% endif %}
+
+  {% for g in clientes %}
+  <section class="pc-cliente {{ 'atrasada' if g.atrasada else '' }}">
+    <div class="pc-cab">
+      <div><h2>{{ g.nombre }}</h2><small>{{ g.municipio }}{% if g.municipio %} · {% endif %}{{ g.ventas|length }} pedido{{ 's' if g.ventas|length > 1 }}</small></div>
+      {% if g.maquinas %}<span class="chip {{ 'verde' if g.listas == g.maquinas else 'gris' }}">{{ g.listas }} de {{ g.maquinas }} máquina{{ 's' if g.maquinas > 1 }} lista{{ 's' if g.listas != 1 }}</span>{% endif %}
+    </div>
+    {% if g.maquinas %}<div class="pc-barra"><span style="width: {{ (100 * g.listas / g.maquinas)|round|int }}%"></span></div>{% endif %}
+
+    {% for x in g.ventas %}
+    <div class="pc-venta">
+      <div class="pc-venta-cab">
+        <a href="/ventas/cotizacion/{{ x.id }}">{{ 'Pedido' if x.tipo == 'pedido' else 'Venta' }} N.º {{ x.numero }}</a>
+        <span class="chip gris">{{ prioridades[x.prioridad] }}</span>
+        {% if x.entrega %}<span class="chip {{ 'rojo' if x.atrasada else 'gris' }}">Lista para {{ x.entrega }}</span>{% endif %}
+        {% if x.despacho_fecha %}<span class="chip {{ 'rojo' if x.despacho_atrasado else 'azul' }}">🚚 Despacho {{ x.despacho_fecha }}</span>{% endif %}
+        {% if x.espera == recogida %}<span class="chip gris">🏠 La recoge el cliente</span>{% elif x.espera %}<span class="chip ambar">Espera: {{ x.espera }}</span>{% endif %}
+      </div>
+      {% for l in x.lineas %}
+      <div class="pc-linea">
+        <b>{{ l.cantidad }} × {{ l.referencia or l.descripcion[:60] }}</b>
+        {% if l.produccion == 'programar' %}<span class="chip ambar">Falta programar</span>
+        {% elif l.produccion == 'produccion' %}<span class="chip azul">Orden {{ l.orden_id }} · {{ l.porcentaje|round|int }} %</span>
+        {% elif l.produccion == 'lista' %}<span class="chip verde">✓ Lista · orden {{ l.orden_id }}</span>
+        {% else %}<span class="chip gris">No pasa por producción</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

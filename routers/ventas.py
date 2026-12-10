@@ -200,6 +200,7 @@ def pesos2(n) -> str:
 
 
 def _plantilla(request: Request, nombre: str, contexto: dict):
+    contexto.setdefault("sin_tabs", request.session.get("role") == "jefe_produccion")  # Paula solo consulta: sin la barra de ventas
     contexto.update({"request": request, "fmt": fmt, "pesos": pesos, "pesos2": pesos2, "IVAS": IVAS, "prioridades": PRIORIDADES})
     return request.app.state.templates.TemplateResponse(request=request, name=nombre, context=contexto)
 
@@ -322,7 +323,8 @@ GRUPOS = ("pedidos", "abiertas", "ventas", "despachadas", "perdidas")
 def _todas(c):
     """Todas las cotizaciones y pedidos (las últimas 500) con su grupo: pedidos por confirmar, cotizaciones abiertas, ventas…"""
     c.execute("""SELECT q.id, q.numero, q.fecha, q.estado, cl.nombre, cl.municipio, q.fecha_entrega, q.despachada, q.valor_transporte,
-                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por, q.creado_por
+                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por, q.creado_por,
+                        COALESCE(q.prioridad, 'media')
                  FROM ventas_cotizaciones q LEFT JOIN ventas_clientes cl ON cl.id = q.cliente_id ORDER BY q.numero DESC LIMIT 500""")
     todas = []
     for r in c.fetchall():
@@ -338,7 +340,7 @@ def _todas(c):
                       "maquinas": sum(l["cantidad"] for l in lineas if l["maquina_id"]), "grupo": grupo,
                       "tipo": r[9], "espera": r[10] or "", "despacho_fecha": r[11].strftime("%d/%m/%Y") if r[11] else "",
                       "despacho_atrasado": bool(r[11] and r[11] < date.today() and not r[7] and r[3] == "venta"),
-                      "solicitado_por": r[12] or "", "creado_por": _nombre_corto(r[13]),
+                      "solicitado_por": r[12] or "", "creado_por": _nombre_corto(r[13]), "lineas": lineas, "prioridad": r[14],
                       "resumen": ", ".join(f"{l['cantidad']} {l['referencia'] or l['descripcion'][:25]}" for l in lineas[:4])})
     return todas
 
@@ -371,6 +373,32 @@ def inicio_ventas(request: Request):
     conn.close()
     return _plantilla(request, "ventas_inicio.html", {**_resumen(todas), "pestana": "inicio", "puede_pasar": puede,
                                                       "nombre": _nombre_corto(request.session.get("username"))})
+
+
+@router.get("/ventas/por_cliente", response_class=HTMLResponse)
+def ventas_por_cliente(request: Request, buscar: str = ""):
+    """Para Paula y Lina: las ventas sin despachar agrupadas por cliente, con cómo va cada máquina en producción."""
+    _permitido(request)
+    conn, c = _conn()
+    todas = [x for x in _todas(c) if x["grupo"] == "ventas"]
+    conn.close()
+    b = limpiar(buscar) if buscar.strip() else ""
+    clientes = {}
+    for x in sorted(todas, key=lambda x: x["numero"]):
+        if b and b not in limpiar(x["cliente"]) and b not in limpiar(x["municipio"]):
+            continue
+        g = clientes.setdefault(x["cliente"], {"nombre": x["cliente"], "municipio": x["municipio"], "ventas": [],
+                                              "maquinas": 0, "listas": 0, "atrasada": False})
+        g["ventas"].append(x)
+        for l in x["lineas"]:
+            if l["produccion"] != "sin_produccion":
+                g["maquinas"] += l["cantidad"]
+                g["listas"] += l["cantidad"] if l["produccion"] == "lista" else 0
+        g["atrasada"] = g["atrasada"] or x["atrasada"]
+    lista = sorted(clientes.values(), key=lambda g: (not g["atrasada"], g["nombre"].lower()))
+    return _plantilla(request, "ventas_por_cliente.html", {
+        "clientes": lista, "buscar": buscar, "pestana": "cotizaciones", "prioridades": PRIORIDADES,
+        "sin_tabs": request.session.get("role") != "ventas", "recogida": RECOGIDA})
 
 
 @router.get("/ventas/cotizaciones", response_class=HTMLResponse)

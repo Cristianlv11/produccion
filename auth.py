@@ -1,3 +1,4 @@
+import re
 from fastapi import Request, Form
 from fastapi.responses import RedirectResponse
 from passlib.context import CryptContext
@@ -22,6 +23,9 @@ def ruta_produccion(path: str, method: str = "GET") -> bool:
     if path in _PROD_EXACTAS or path.startswith(_PROD_PREFIJOS):
         return True
     if path.startswith("/ventas/linea/") and path.endswith("/orden"):  # pasar una venta a producción
+        return True
+    # Pedidos por cliente y el detalle de cada venta: los consulta (las acciones de ventas siguen siendo de ventas)
+    if method in ("GET", "HEAD") and (path == "/ventas/por_cliente" or re.fullmatch(r"/ventas/cotizacion/\d+", path)):
         return True
     # El inventario lo consulta, no lo modifica
     return (path == "/inventario" or path.startswith("/inventario/")) and method in ("GET", "HEAD")
