@@ -5,7 +5,7 @@
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      {% if material %}<a class="volver" href="/inventario">&larr; Materiales</a>{% endif %}
+      <a class="v-migas" href="{{ '/inventario/materiales' if material else '/inventario' }}">&larr; {{ 'Materiales' if material else 'Inicio' }}</a>
       <h1>🕑 {% if material %}{{ nombre_material }}{% else %}Movimientos del almacén{% endif %}</h1>
       <p class="inv-sub">Todo lo que entró, salió o se contó, con lo que quedó después.</p>
     </div>

@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+  .mv-tipos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mv-tipos .inv-btn { min-height: 56px; font-size: 1.05rem; opacity: .55; }
+  .mv-tipos .inv-btn.elegido { opacity: 1; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--inv-texto); }
+  .mv-cant { font-size: 2rem !important; font-weight: 800 !important; text-align: center; min-height: 64px !important; }
+  .mv-hay { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .mv-hay b { font-size: 1.6rem; }
+</style>
+<div class="inv v-forma">
+  <a class="v-migas" href="{{ volver }}">&larr; {{ 'Inicio' if volver == '/inventario' else 'Materiales' }}</a>
+  <div class="v-titulo">
+    <div>
+      <h1 style="font-size:1.45rem">{{ m.nombre }}</h1>
+      <p class="inv-sub">{{ m.codigo }}{% if m.ubicacion %} · 📍 {{ m.ubicacion }}{% endif %}</p>
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <section class="v-paso">
+    <div class="mv-hay"><span class="inv-sub" style="margin:0">Hay ahora</span><b>{{ fmt(m.stock) }} {{ m.unidad }}</b></div>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">1</span> ¿Qué pasó?</h2>
+    <div class="mv-tipos">
+      <button type="button" class="inv-btn entra movTipo" data-tipo="entrada">＋ Entra</button>
+      <button type="button" class="inv-btn sale movTipo" data-tipo="entrega">− Sale</button>
+      <button type="button" class="inv-btn suave movTipo" data-tipo="ajuste">Contar</button>
+    </div>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">2</span> <span id="movLabelCant">Cantidad</span></h2>
+    {% if m.peso %}
+    <label style="display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; background:#e8f3e3; padding:10px 12px; border-radius:12px; margin-bottom:10px">
+      <input type="checkbox" id="movPesar" style="width:22px; height:22px; margin:0"> ⚖️ Pesar en vez de contar
+      <small style="font-weight:400">({{ fmt(m.peso) }} g cada uno)</small></label>
+    {% endif %}
+    <input id="movCant" class="campo mv-cant" style="width:100%; box-sizing:border-box; border:1px solid var(--inv-borde); border-radius:12px" inputmode="decimal" autocomplete="off">
+    <p class="inv-sub" id="movEquivale" style="font-weight:800; color:#2f6b2a; margin-top:6px"></p>
+    <label class="campo" id="movLabelDestino" style="margin-top:10px">¿A quién o para qué?<input id="movDestino" list="destinos" placeholder="Ej.: Felipe, armado de módulos"></label>
+    <datalist id="destinos"><option value="Producción"><option value="Armado"><option value="Soldadura"><option value="Pintura"><option value="Corte láser"><option value="Doblez"></datalist>
+  </section>
+
+  <details class="v-paso"><summary style="cursor:pointer; font-weight:700; color:var(--inv-verde)">Más datos: fecha, precio y nota</summary>
+    <div class="rejilla" style="margin-top:10px">
+      <label class="campo" id="movLabelPrecio">Precio c/u (opcional)<input id="movPrecio" inputmode="decimal" placeholder="{{ pesos(m.precio) if m.precio is not none else 'Sin precio' }}"></label>
+      <label class="campo">Fecha<input id="movFecha" type="date" value="{{ hoy }}"></label>
+    </div>
+    <label class="campo" style="margin-top:10px">Nota (opcional)<input id="movNota" placeholder="Ej.: factura 1234, orden 18"></label>
+  </details>
+
+  <div class="v-pie">
+    <span class="error" id="movError"></span>
+    <a class="inv-btn suave" href="{{ volver }}">Cancelar</a>
+    <button class="inv-btn primario" id="movGuardar">Guardar</button>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const STOCK = {{ m.stock|float }}, PESO = {{ (m.peso or 0)|float }}, UNIDAD = {{ m.unidad|tojson }}, VOLVER = {{ volver|tojson }};
+  const textos = { entrada: 'Cantidad que llegó', entrega: 'Cantidad que sale', ajuste: '¿Cuántos hay de verdad?' };
+  let tipo = {{ tipo|tojson }}, forzar = false;
+  const pesar = () => !!($('movPesar') && $('movPesar').checked);
+  function unidades() {  // con «Pesar» lo escrito son gramos y se pasa a unidades
+    const v = Number(String($('movCant').value).replace(',', '.'));
+    if (!pesar()) return $('movCant').value;
+    return PESO && v > 0 ? String(Math.round(v / PESO)) : '';
+  }
+  function equivalencia() {
+    const u = unidades();
+    $('movEquivale').textContent = pesar() && u ? '≈ ' + Number(u).toLocaleString('es-CO') + ' ' + UNIDAD : '';
+  }
+  function etiqueta() { $('movLabelCant').textContent = pesar() ? 'Peso en la báscula (gramos)' : textos[tipo] + ' (' + UNIDAD + ')'; }
+  function ponerTipo(t) {
+    tipo = t; forzar = false;
+    document.querySelectorAll('.movTipo').forEach(b => b.classList.toggle('elegido', b.dataset.tipo === tipo));
+    $('movLabelPrecio').style.visibility = tipo === 'entrada' ? '' : 'hidden';
+    $('movLabelDestino').style.display = tipo === 'entrega' ? '' : 'none';
+    if ($('movPesar')) $('movPesar').checked = false;
+    etiqueta();
+    $('movCant').value = tipo === 'ajuste' ? String(STOCK).replace('.', ',') : '';
+    $('movError').textContent = ''; $('movGuardar').textContent = 'Guardar';
+    equivalencia();
+  }
+  document.querySelectorAll('.movTipo').forEach(b => b.addEventListener('click', () => { ponerTipo(b.dataset.tipo); $('movCant').focus(); }));
+  if ($('movPesar')) $('movPesar').addEventListener('change', () => { etiqueta(); $('movCant').value = ''; equivalencia(); $('movCant').focus(); });
+  $('movCant').addEventListener('input', equivalencia);
+  $('movCant').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('movGuardar').click(); } });
+  $('movGuardar').onclick = async () => {
+    const cantidad = unidades();
+    if (!cantidad) { $('movError').textContent = 'Escriba ' + (pesar() ? 'el peso' : 'la cantidad'); return; }
+    const nota = [$('movNota').value, pesar() ? 'Pesado: ' + $('movCant').value + ' g' : ''].filter(Boolean).join(' · ');
+    $('movGuardar').disabled = true;
+    const r = await invPost('/inventario/movimiento', {
+      tipo, material_id: {{ m.id }}, cantidad, precio: $('movPrecio').value, destino: $('movDestino').value,
+      nota, fecha: $('movFecha').value, forzar,
+    });
+    $('movGuardar').disabled = false;
+    if (r.estado === 409) { forzar = true; $('movError').textContent = r.error; $('movGuardar').textContent = 'Sí, sacar igual'; return; }
+    if (!r.ok) { $('movError').textContent = r.error; return; }
+    try { sessionStorage.setItem('invHecho', '✓ ' + {{ m.nombre|tojson }} + ': quedan ' + r.datos.stock + ' ' + UNIDAD); } catch (e) {}
+    location.href = VOLVER + (VOLVER.includes('?') ? '&' : '?') + 'hecho={{ m.id }}';
+  };
+  ponerTipo(tipo);
+  $('movCant').focus(); $('movCant').select();
+})();
+</script>
+{% endblock %}

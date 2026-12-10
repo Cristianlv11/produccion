@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set r = resumen %}
+<div class="inv">
+  <div class="v-titulo">
+    <div>
+      <h1>Hola{% if nombre %}, {{ nombre }}{% endif %} 👋</h1>
+      <p class="inv-sub">Escanee un material para sacarlo, o escoja qué quiere hacer.</p>
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <form class="inv-escaner" id="formEscaner">
+    <span class="icono" aria-hidden="true">▮▯▮</span>
+    <input id="escaner" autocomplete="off" enterkeyhint="go" aria-label="Código del material"
+           placeholder="Escanee la etiqueta o escriba el código">
+    <button type="button" class="inv-btn primario" id="btnCamara" hidden>📷 Cámara</button>
+  </form>
+  <p class="inv-escaner-error" id="escanerError"></p>
+
+  <div class="v-grandes">
+    <a class="v-grande" href="/inventario/materiales">
+      <span class="ico">📦</span>
+      <span><b>Materiales</b><small>Buscar, entra, sale y contar · {{ fmt(r.total) }} materiales</small></span>
+    </a>
+    <a class="v-grande claro" href="/inventario/pedidos">
+      <span class="ico">📋</span>
+      <span><b>Pedidos de producción</b><small>{% if pedidos_pendientes %}{{ pedidos_pendientes }} por entregar{% else %}Nada pendiente por entregar{% endif %}</small></span>
+    </a>
+  </div>
+
+  <div class="v-seccion">Pendiente</div>
+  <div class="v-pend">
+    <a href="/inventario/materiales?estado=alerta" class="{{ 'rojo' if r.negativos else ('ojo' if r.bajos else '') }}">
+      <span><b>Bajo el mínimo</b><small>{% if r.negativos %}{{ r.negativos }} en negativo: hay que contarlos{% else %}Para pedir a compras{% endif %}</small></span>
+      <span class="n">{{ r.negativos + r.bajos }}</span></a>
+    <a href="/inventario/materiales?estado=cero">
+      <span><b>Agotados</b><small>En cero</small></span><span class="n">{{ r.agotados }}</span></a>
+    <a href="/inventario/materiales?estado=sinprecio" class="{{ 'ojo' if r.sin_precio else '' }}">
+      <span><b>Sin precio</b><small>Para completar con las facturas</small></span><span class="n">{{ r.sin_precio }}</span></a>
+    <a href="/inventario/pedidos" class="{{ 'ojo' if pedidos_pendientes else '' }}">
+      <span><b>Pedidos por entregar</b><small>Materiales para las órdenes</small></span><span class="n">{{ pedidos_pendientes }}</span></a>
+  </div>
+
+  <div class="v-seccion">Secciones</div>
+  <div class="v-mas">
+    <a href="/inventario/fundicion">🏭 Fundición y mecanizado</a>
+    <a href="/laminas">📄 Láminas</a>
+    <a href="/terminados">✅ Terminados en planta</a>
+    <a href="/inventario/herramientas">🛠️ Herramientas</a>
+    <a href="/compras">🛒 Compras</a>
+  </div>
+
+  <div class="v-seccion">Herramientas del inventario</div>
+  <div class="v-mas">
+    <a href="/inventario/movimientos">🕑 Movimientos</a>
+    <a href="/inventario/etiquetas">🏷️ Etiquetas</a>
+    <a href="/inventario/recetas">🧾 Recetas</a>
+    <a href="/inventario/nombres">🔤 Nombres estándar</a>
+    <a href="/inventario/repetidos">🔁 Repetidos</a>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const CODIGOS = {{ codigos|tojson }};
+  function buscarCodigo(codigo) {
+    codigo = (codigo || '').trim().toUpperCase();
+    if (!codigo) return;
+    const id = CODIGOS[codigo];
+    if (!id) { $('escanerError').textContent = '⚠️ No hay ningún material con el código ' + codigo; $('escaner').select(); return; }
+    location.href = '/inventario/material/' + id + '/mover?tipo=entrega&volver=/inventario';
+  }
+  $('formEscaner').addEventListener('submit', e => { e.preventDefault(); buscarCodigo($('escaner').value); });
+  window.inventarioCodigoLeido = codigo => { $('escaner').value = codigo; buscarCodigo(codigo); };
+  if (!invEnApp) $('escaner').focus();
+  else { $('btnCamara').hidden = false; $('btnCamara').onclick = () => window.InventarioApp.escanear(); }
+})();
+</script>
+{% endblock %}

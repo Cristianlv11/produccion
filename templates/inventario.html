@@ -5,14 +5,15 @@
   "Eléctricos y motores": "⚡", "Pintura y químicos": "🎨", "Gases": "🧯", "Herramientas y consumibles": "🛠️",
   "Caucho y plásticos": "🧴", "Dotación y seguridad": "🦺", "Otros": "📦"} %}
 <div class="inv">
-  <div class="inv-cabeza">
+  <a class="v-migas" href="/inventario">&larr; Inicio</a>
+  <div class="v-titulo">
     <div>
-      <h1>📦 Inventario de materiales</h1>
-      <p class="inv-sub">Escanee o busque un material y toque <b>Entra</b> cuando llega o <b>Sale</b> cuando se entrega.</p>
+      <h1>📦 Materiales</h1>
+      <p class="inv-sub">Busque o escanee un material y toque <b>Entra</b> cuando llega o <b>Sale</b> cuando se entrega.</p>
     </div>
     <div class="inv-acciones">
       <a class="inv-btn suave" id="btnEtiquetas" href="/inventario/etiquetas">🏷️ Etiquetas</a>
-      <button class="inv-btn primario" id="btnNuevo">＋ Material nuevo</button>
+      <a class="inv-btn primario" id="btnNuevo" href="/inventario/material/nuevo">＋ Material nuevo</a>
     </div>
   </div>
 
@@ -70,13 +71,13 @@
         </span>
       </div>
       <div class="inv-mat-botones">
-        <button class="inv-btn entra btnMov" data-tipo="entrada" type="button">＋ Entra</button>
-        <button class="inv-btn sale btnMov" data-tipo="entrega" type="button">− Sale</button>
-        <button class="inv-btn suave btnMov" data-tipo="ajuste" type="button">Contar</button>
+        <a class="inv-btn entra btnMov" href="/inventario/material/{{ m.id }}/mover?tipo=entrada">＋ Entra</a>
+        <a class="inv-btn sale btnMov" href="/inventario/material/{{ m.id }}/mover?tipo=entrega">− Sale</a>
+        <a class="inv-btn suave btnMov" href="/inventario/material/{{ m.id }}/mover?tipo=ajuste">Contar</a>
         <div class="inv-menu">
           <button class="inv-btn suave btnMenu" type="button" aria-label="Más opciones">⋯</button>
           <div class="inv-menu-lista">
-            <button class="btnEditar" type="button">✏️ Editar datos</button>
+            <a href="/inventario/material/{{ m.id }}">✏️ Editar datos</a>
             <a href="/inventario/movimientos?material={{ m.id }}">🕑 Ver historial</a>
             <a href="/inventario/etiquetas?ids={{ m.id }}">🏷️ Imprimir etiqueta</a>
           </div>
@@ -87,70 +88,6 @@
   </div>
   <div class="inv-vacio" id="vacio" hidden>No hay materiales con esa búsqueda.</div>
 </div>
-
-<dialog class="inv-dialog" id="dlgMov">
-  <form method="dialog" id="formMov">
-    <h2 id="movTitulo">Entrada</h2>
-    <p class="sub" id="movMaterial"></p>
-    <div class="tipos" id="movTipos">
-      <button type="button" class="inv-btn entra movTipo" data-tipo="entrada">＋ Entra</button>
-      <button type="button" class="inv-btn sale movTipo" data-tipo="entrega">− Sale</button>
-      <button type="button" class="inv-btn suave movTipo" data-tipo="ajuste">Contar</button>
-    </div>
-    <label id="movPesarFila" style="display:none; flex-wrap:wrap; align-items:center; gap:4px 10px; background:#e8f3e3; padding:10px 12px; border-radius:12px">
-      <input type="checkbox" id="movPesar" style="width:22px; min-height:22px; margin:0"> ⚖️ Pesar en vez de contar <small id="movPesoUnit" style="font-weight:400"></small></label>
-    <label><span id="movLabelCant">Cantidad</span><input id="movCant" class="grande" inputmode="decimal" autocomplete="off" required></label>
-    <p class="sub" id="movEquivale" style="margin:-8px 0 0; font-weight:800; color:#2f6b2a"></p>
-    <label id="movLabelDestino">¿A quién o para qué?<input id="movDestino" list="destinos" placeholder="Ej.: Felipe, armado de módulos"></label>
-    <datalist id="destinos"><option value="Producción"><option value="Armado"><option value="Soldadura"><option value="Pintura"><option value="Corte láser"><option value="Doblez"></datalist>
-    <div class="fila2">
-      <label id="movLabelPrecio">Precio c/u (opcional)<input id="movPrecio" inputmode="decimal" placeholder="Igual que antes"></label>
-      <label>Fecha<input id="movFecha" type="date" value="{{ hoy }}"></label>
-    </div>
-    <label>Nota (opcional)<input id="movNota" placeholder="Ej.: factura 1234, orden 18"></label>
-    <div class="error" id="movError"></div>
-    <div class="botones">
-      <button type="button" class="inv-btn suave" id="movCancelar">Cancelar</button>
-      <button type="submit" class="inv-btn primario" id="movGuardar">Guardar</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog class="inv-dialog" id="dlgMat">
-  <form method="dialog" id="formMat">
-    <h2 id="matTitulo">Material nuevo</h2>
-    <label>Familia (nombre estándar)
-      <select id="matFamilia"><option value="">— Sin familia: escribo el nombre —</option>
-        {% for f in familias %}<option value="{{ f }}">{{ f|capitalize }}</option>{% endfor %}</select></label>
-    <div id="matCampos" class="fila2" style="grid-template-columns: repeat(auto-fill, minmax(140px, 1fr))"></div>
-    <label><span id="matNombreLbl">Nombre</span><input id="matNombre" required></label>
-    <small id="matAnterior" style="color:#5d6b59; margin-top:-8px"></small>
-    <div class="fila2">
-      <label>Categoría<select id="matCat">{% for cat in lista_categorias %}<option>{{ cat }}</option>{% endfor %}</select></label>
-      <label>Unidad<input id="matUnidad" list="unidades" value="und"></label>
-    </div>
-    <datalist id="unidades"><option value="und"><option value="kg"><option value="m"><option value="lámina"><option value="galón"><option value="caja"><option value="rollo"></datalist>
-    <div class="fila2">
-      <label>Precio c/u<input id="matPrecio" inputmode="decimal"></label>
-      <label>Mínimo<input id="matMinimo" inputmode="decimal" placeholder="Avisa al bajar"></label>
-    </div>
-    <div class="fila2">
-      <label id="matLabelStock">Cantidad inicial<input id="matStock" inputmode="decimal" value="0"></label>
-      <label>Ubicación<input id="matUbicacion" placeholder="Ej.: estante 3"></label>
-    </div>
-    <label>⚖️ Peso de una unidad (gramos)
-      <input id="matPeso" inputmode="decimal" list="pesosRef" placeholder="Escriba o busque en la tabla de tornillería">
-      <small style="font-weight:400; color:#5d6b59">Al escribir salen los pesos del Excel de tornillería; escoja el que corresponda.</small></label>
-    <datalist id="pesosRef">{% for p in pesos_ref %}<option value="{{ fmt(p.peso) }} g · {{ p.nombre }}">{% endfor %}</datalist>
-    <label>Nota<input id="matNota"></label>
-    <div class="error" id="matError"></div>
-    <div class="botones">
-      <button type="button" class="inv-btn suave" id="matArchivar" style="margin-right:auto; color:#b91c1c">Quitar de la lista</button>
-      <button type="button" class="inv-btn suave" id="matCancelar">Cancelar</button>
-      <button type="submit" class="inv-btn primario">Guardar</button>
-    </div>
-  </form>
-</dialog>
 
 <script>
 (function () {
@@ -188,6 +125,8 @@
     const g = JSON.parse(localStorage.getItem('invFiltros2') || '{}');
     $('buscar').value = g.q || ''; cat = g.cat || ''; estado = g.estado || '';
   } catch (e) {}
+  const pedido = new URLSearchParams(location.search).get('estado');
+  if (pedido) { estado = pedido; cat = ''; $('buscar').value = ''; }
   marcarCat(); marcarEstado(); filtrar();
 
   // ---- Menú ⋯ de cada tarjeta ----
@@ -199,76 +138,16 @@
   }));
   document.addEventListener('click', () => document.querySelectorAll('.inv-menu.abierto').forEach(x => x.classList.remove('abierto')));
 
-  // ---- Movimientos ----
-  const dlg = $('dlgMov');
-  let tarjeta = null, tipo = '', forzar = false;
-  const textos = {
-    entrada: ['＋ Entra al almacén', 'Cantidad que llegó'],
-    entrega: ['− Sale del almacén', 'Cantidad que sale'],
-    ajuste: ['Contar lo que hay', '¿Cuántos hay de verdad?'],
-  };
-  const pesoUnidad = () => Number(tarjeta && tarjeta.dataset.peso) || 0;
-  function unidades() {  // con «Pesar» lo escrito son gramos y se pasa a unidades
-    const v = Number(String($('movCant').value).replace(',', '.'));
-    if (!$('movPesar').checked) return $('movCant').value;
-    return pesoUnidad() && v > 0 ? String(Math.round(v / pesoUnidad())) : '';
-  }
-  function equivalencia() {
-    const u = unidades();
-    $('movEquivale').textContent = $('movPesar').checked && u ? '≈ ' + Number(u).toLocaleString('es-CO') + ' ' + tarjeta.dataset.unidad : '';
-  }
-  function etiquetaCantidad() {
-    $('movLabelCant').textContent = $('movPesar').checked ? 'Peso en la báscula (gramos)' : textos[tipo][1] + ' (' + tarjeta.dataset.unidad + ')';
-  }
-  function ponerTipo(t) {
-    tipo = t; forzar = false;
-    $('movTitulo').textContent = textos[tipo][0];
-    $('movLabelPrecio').style.visibility = tipo === 'entrada' ? '' : 'hidden';
-    $('movLabelDestino').style.display = tipo === 'entrega' ? '' : 'none';
-    document.querySelectorAll('.movTipo').forEach(b => b.classList.toggle('elegido', b.dataset.tipo === tipo));
-    $('movPesar').checked = false;
-    etiquetaCantidad();
-    $('movCant').value = tipo === 'ajuste' ? tarjeta.dataset.stock.replace(/\.0+$/, '') : '';
-    $('movError').textContent = ''; $('movGuardar').textContent = 'Guardar';
-    equivalencia();
-  }
-  function abrirMov(t, tp) {
-    tarjeta = t;
-    $('movMaterial').textContent = tarjeta.dataset.codigo + ' · ' + tarjeta.dataset.nombre + ' · hay ' + tarjeta.querySelector('.celStock').textContent + ' ' + tarjeta.dataset.unidad;
-    $('movPesarFila').style.display = pesoUnidad() ? 'flex' : 'none';
-    $('movPesoUnit').textContent = pesoUnidad() ? '(' + pesoUnidad().toLocaleString('es-CO') + ' g cada uno)' : '';
-    ['movPrecio', 'movDestino', 'movNota'].forEach(id => $(id).value = '');
-    ponerTipo(tp);
-    dlg.showModal();
-    $('movCant').select();
-  }
-  document.querySelectorAll('.btnMov').forEach(b => b.addEventListener('click', () => abrirMov(b.closest('.inv-mat'), b.dataset.tipo)));
-  document.querySelectorAll('.movTipo').forEach(b => b.addEventListener('click', () => { ponerTipo(b.dataset.tipo); $('movCant').focus(); }));
-  $('movPesar').addEventListener('change', () => { etiquetaCantidad(); $('movCant').value = ''; equivalencia(); $('movCant').focus(); });
-  $('movCant').addEventListener('input', equivalencia);
-  $('movCancelar').onclick = () => dlg.close();
-  dlg.addEventListener('close', () => { $('escaner').value = ''; if (!invEnApp) $('escaner').focus(); });
-  $('formMov').addEventListener('submit', async e => {
-    e.preventDefault();
-    const cantidad = unidades();
-    if (!cantidad) { $('movError').textContent = 'Escriba ' + ($('movPesar').checked ? 'el peso' : 'la cantidad'); return; }
-    const nota = [$('movNota').value, $('movPesar').checked ? 'Pesado: ' + $('movCant').value + ' g' : ''].filter(Boolean).join(' · ');
-    $('movGuardar').disabled = true;
-    const r = await invPost('/inventario/movimiento', {
-      tipo, material_id: tarjeta.dataset.id, cantidad, precio: $('movPrecio').value, destino: $('movDestino').value,
-      nota, fecha: $('movFecha').value, forzar,
-    });
-    $('movGuardar').disabled = false;
-    if (r.estado === 409) { forzar = true; $('movError').textContent = r.error; $('movGuardar').textContent = 'Sí, sacar igual'; return; }
-    if (!r.ok) { $('movError').textContent = r.error; return; }
-    const celda = tarjeta.querySelector('.celStock');
-    celda.textContent = r.datos.stock;
-    tarjeta.dataset.stock = r.datos.stock.replace(/\./g, '').replace(',', '.');
-    tarjeta.classList.toggle('negativo', Number(tarjeta.dataset.stock) < 0);
-    tarjeta.style.boxShadow = '0 0 0 4px #86efac';
-    setTimeout(() => tarjeta.style.boxShadow = '', 1600);
-    dlg.close();
-  });
+  // Al volver de mover un material, la lista queda donde estaba y la tarjeta se marca
+  try {
+    const y = sessionStorage.getItem('invScroll'); if (y) { window.scrollTo(0, Number(y)); sessionStorage.removeItem('invScroll'); }
+    const hecho = new URLSearchParams(location.search).get('hecho');
+    const t = hecho && tarjetas.find(x => x.dataset.id === hecho);
+    if (t) { t.style.boxShadow = '0 0 0 4px #86efac'; setTimeout(() => t.style.boxShadow = '', 2000); }
+  } catch (e) {}
+  document.querySelectorAll('.btnMov, .inv-menu-lista a').forEach(a => a.addEventListener('click', () => {
+    try { sessionStorage.setItem('invScroll', String(window.scrollY)); } catch (e) {}
+  }));
 
   // ---- Escáner: la pistola escribe el código y da Enter; en la app también la cámara ----
   function buscarCodigo(codigo) {
@@ -277,7 +156,8 @@
     const t = tarjetas.find(x => x.dataset.codigo.toUpperCase() === codigo);
     if (!t) { $('escanerError').textContent = '⚠️ No hay ningún material con el código ' + codigo; $('escaner').select(); return; }
     $('escanerError').textContent = '';
-    abrirMov(t, 'entrega');
+    try { sessionStorage.setItem('invScroll', String(window.scrollY)); } catch (e) {}
+    location.href = '/inventario/material/' + t.dataset.id + '/mover?tipo=entrega';
   }
   $('formEscaner').addEventListener('submit', e => { e.preventDefault(); buscarCodigo($('escaner').value); });
   window.inventarioCodigoLeido = codigo => { $('escaner').value = codigo; buscarCodigo(codigo); };
@@ -296,92 +176,6 @@
     e.currentTarget.href = '/inventario/etiquetas' + (q.toString() ? '?' + q : '');
   });
 
-  // ---- Material nuevo / editar ----
-  const dlgMat = $('dlgMat');
-  let editando = null, forzarMat = false;
-  const FAM = {{ familias|tojson }};
-  const FEMENINAS = ["TUERCA", "ARANDELA", "GUASA", "LAMINA", "CHUMACERA", "POLEA", "CORREA", "PINTURA", "BROCA", "PLATINA"];
-  const FEM = { GALVANIZADO: "GALVANIZADA", ZINCADO: "ZINCADA", NEGRO: "NEGRA", PAVONADO: "PAVONADA" };
-  const limpiarV = v => (v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-  function atributosForm() {
-    const a = {};
-    $('matCampos').querySelectorAll('input').forEach(i => { if (i.value.trim()) a[i.dataset.clave] = i.value; });
-    return a;
-  }
-  function nombreEstandar() {  // igual que armar_nombre del servidor
-    const f = $('matFamilia').value, a = atributosForm(), partes = [f];
-    for (const c of FAM[f].campos) {
-      let v = limpiarV(a[c.clave]);
-      if (FEMENINAS.includes(f)) v = FEM[v] || v;
-      if (v) partes.push(c.formato.replace('{v}', v));
-    }
-    $('matNombre').value = partes.join(' ');
-  }
-  function pintarCampos(valores) {
-    const f = $('matFamilia').value;
-    $('matCampos').innerHTML = '';
-    $('matNombre').readOnly = !!f;
-    $('matNombreLbl').textContent = f ? 'Nombre (se arma solo)' : 'Nombre';
-    $('matCat').disabled = !!f;
-    if (!f) return;
-    $('matCat').value = FAM[f].categoria;
-    for (const c of FAM[f].campos) {
-      const l = document.createElement('label');
-      l.innerHTML = c.etiqueta + (c.obligatorio ? ' *' : '') + `<input data-clave="${c.clave}" list="dl-${c.clave}-${f}" autocomplete="off" style="text-transform:uppercase">`
-        + `<datalist id="dl-${c.clave}-${f}">${c.opciones.map(o => `<option value="${o.replace(/"/g, '&quot;')}">`).join('')}</datalist>`;
-      const inp = l.querySelector('input');
-      inp.value = (valores || {})[c.clave] || '';
-      inp.addEventListener('input', nombreEstandar);
-      $('matCampos').appendChild(l);
-    }
-    nombreEstandar();
-  }
-  $('matFamilia').addEventListener('change', () => pintarCampos({}));
-  function abrirMaterial(t) {
-    editando = t;
-    $('matTitulo').textContent = t ? 'Editar material' : 'Material nuevo';
-    $('matNombre').value = t ? t.dataset.nombre : '';
-    $('matCat').value = t ? t.dataset.cat : (cat || 'Otros');
-    forzarMat = false;
-    $('matFamilia').value = t ? (t.dataset.familia || '') : '';
-    let attrs = {};
-    try { attrs = t ? JSON.parse(t.dataset.atributos || '{}') || {} : {}; } catch (e) {}
-    pintarCampos(attrs);
-    if (t && !t.dataset.familia) $('matNombre').value = t.dataset.nombre;
-    $('matAnterior').textContent = t && t.dataset.anterior ? 'Antes se llamaba: ' + t.dataset.anterior : '';
-    $('matUnidad').value = t ? t.dataset.unidad : 'und';
-    $('matPrecio').value = t ? t.dataset.precio : '';
-    $('matMinimo').value = t ? t.dataset.minimo : '';
-    $('matUbicacion').value = t ? t.dataset.ubicacion : '';
-    $('matNota').value = t ? t.dataset.nota : '';
-    $('matPeso').value = t && t.dataset.peso ? t.dataset.peso : '';
-    $('matStock').value = '0';
-    $('matLabelStock').style.visibility = t ? 'hidden' : '';
-    $('matArchivar').style.display = t ? '' : 'none';
-    $('matError').textContent = '';
-    dlgMat.showModal();
-  }
-  $('btnNuevo').onclick = () => abrirMaterial(null);
-  document.querySelectorAll('.btnEditar').forEach(b => b.addEventListener('click', () => abrirMaterial(b.closest('.inv-mat'))));
-  $('matCancelar').onclick = () => dlgMat.close();
-  $('matArchivar').onclick = async () => {
-    if (!confirm('¿Quitar «' + editando.dataset.nombre + '» de la lista? Su historial se conserva.')) return;
-    const r = await invPost('/inventario/material/' + editando.dataset.id + '/archivar', {});
-    if (r.ok) location.reload(); else $('matError').textContent = r.error;
-  };
-  $('formMat').addEventListener('submit', async e => {
-    e.preventDefault();
-    const r = await invPost('/inventario/material', {
-      id: editando ? editando.dataset.id : null,
-      nombre: $('matNombre').value, categoria: $('matCat').value, unidad: $('matUnidad').value,
-      familia: $('matFamilia').value, atributos: atributosForm(), forzar: forzarMat,
-      precio: $('matPrecio').value, minimo: $('matMinimo').value, stock: $('matStock').value,
-      ubicacion: $('matUbicacion').value, nota: $('matNota').value,
-      peso: ($('matPeso').value.match(/[\d.,]+/) || [''])[0].replace(/\.(?=\d{3})/g, '').replace(',', '.'),
-    });
-    if (r.estado === 409) { forzarMat = true; $('matError').textContent = r.error + ' Toque Guardar otra vez para confirmar.'; return; }
-    if (r.ok) location.reload(); else $('matError').textContent = r.error;
-  });
 })();
 </script>
 {% endblock %}

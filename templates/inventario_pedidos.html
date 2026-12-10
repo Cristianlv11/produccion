@@ -2,6 +2,7 @@
 
 {% block content %}
 <div class="inv">
+  <a class="v-migas" href="/inventario">&larr; Inicio</a>
   <div class="inv-cabeza">
     <div>
       <h1>📋 Pedidos de producción</h1>
@@ -72,7 +73,7 @@
   document.querySelectorAll('.btnCrear').forEach(b => b.onclick = async () => {
     b.disabled = true;
     const r = await invPost('/inventario/pedidos/crear', { orden_id: b.dataset.orden });
-    if (r.ok) location.href = '/inventario/pedidos/' + r.datos.id; else { alert(r.error); b.disabled = false; }
+    if (r.ok) location.href = '/inventario/pedidos/' + r.datos.id; else { b.textContent = '⚠️ ' + r.error; b.disabled = false; }
   });
 </script>
 {% endblock %}

@@ -4,7 +4,7 @@
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      <a class="volver" href="/inventario/recetas">&larr; Recetas</a>
+      <a class="v-migas" href="/inventario/recetas">&larr; Recetas</a>
       <h1>🧾 {{ producto }}</h1>
       <p class="inv-sub">Materiales para <b>una unidad</b>. Ponga cada material en la actividad donde se gasta; así se descuenta al registrar esa actividad.</p>
     </div>
@@ -12,6 +12,35 @@
   </div>
 
   {% include "_inventario_tabs.html" %}
+
+<section class="v-paso panel-linea" id="dlgLinea" hidden>
+  <form id="formLinea">
+    <h2 id="linTitulo">Agregar material</h2>
+    <p class="sub" id="linDesc"></p>
+    <label>Material del inventario
+      <input id="linMaterial" list="dlMateriales" placeholder="Escriba para buscar (ej.: tornillo 3/8)" autocomplete="off"></label>
+    <datalist id="dlMateriales">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}" data-unidad="{{ m.unidad }}">{% endfor %}</datalist>
+    <div class="partes-titulo"><b>¿En qué actividad se gasta y cuánto?</b> <small>por unidad de producto · <span id="linUnidad"></span></small></div>
+    <div id="partes"></div>
+    <template id="tplParte">
+      <div class="parte">
+        <select class="pAct"><option value="">— Sin actividad (todavía no sé) —</option>
+          {% for a in actividades %}<option value="{{ a.id }}">{{ a.nombre }} · {{ a.proceso }}</option>{% endfor %}</select>
+        <input class="pCant grande" inputmode="decimal" placeholder="Cant." required>
+        <button type="button" class="inv-btn suave pQuitar" aria-label="Quitar">✕</button>
+      </div>
+    </template>
+    <button type="button" class="inv-btn suave" id="btnRepartir">＋ Se gasta también en otra actividad</button>
+    <small id="linTotal" style="color:var(--inv-gris)"></small>
+    <label style="grid-template-columns:auto 1fr; display:flex; gap:10px; align-items:center"><input type="checkbox" id="linTerc" style="width:22px; min-height:22px"> Es tercerizado (fundición, mecanizado…)</label>
+    <label>Nota (opcional)<input id="linNota" placeholder="Ej.: 0,3 de lámina por máquina"></label>
+    <div class="error" id="linError"></div>
+    <div class="botones">
+      <button type="button" class="inv-btn suave" id="linCancelar">Cancelar</button>
+      <button type="submit" class="inv-btn primario">Guardar</button>
+    </div>
+  </form>
+</section>
 
   <div class="inv-resumen">
     <div class="inv-dato"><small>Materiales</small><b>{{ lineas|length }}</b></div>
@@ -57,34 +86,6 @@
   {% endif %}{% endfor %}
 </div>
 
-<dialog class="inv-dialog" id="dlgLinea">
-  <form method="dialog" id="formLinea">
-    <h2 id="linTitulo">Agregar material</h2>
-    <p class="sub" id="linDesc"></p>
-    <label>Material del inventario
-      <input id="linMaterial" list="dlMateriales" placeholder="Escriba para buscar (ej.: tornillo 3/8)" autocomplete="off"></label>
-    <datalist id="dlMateriales">{% for m in materiales %}<option value="{{ m.codigo }} · {{ m.nombre }}" data-id="{{ m.id }}" data-unidad="{{ m.unidad }}">{% endfor %}</datalist>
-    <div class="partes-titulo"><b>¿En qué actividad se gasta y cuánto?</b> <small>por unidad de producto · <span id="linUnidad"></span></small></div>
-    <div id="partes"></div>
-    <template id="tplParte">
-      <div class="parte">
-        <select class="pAct"><option value="">— Sin actividad (todavía no sé) —</option>
-          {% for a in actividades %}<option value="{{ a.id }}">{{ a.nombre }} · {{ a.proceso }}</option>{% endfor %}</select>
-        <input class="pCant grande" inputmode="decimal" placeholder="Cant." required>
-        <button type="button" class="inv-btn suave pQuitar" aria-label="Quitar">✕</button>
-      </div>
-    </template>
-    <button type="button" class="inv-btn suave" id="btnRepartir">＋ Se gasta también en otra actividad</button>
-    <small id="linTotal" style="color:var(--inv-gris)"></small>
-    <label style="grid-template-columns:auto 1fr; display:flex; gap:10px; align-items:center"><input type="checkbox" id="linTerc" style="width:22px; min-height:22px"> Es tercerizado (fundición, mecanizado…)</label>
-    <label>Nota (opcional)<input id="linNota" placeholder="Ej.: 0,3 de lámina por máquina"></label>
-    <div class="error" id="linError"></div>
-    <div class="botones">
-      <button type="button" class="inv-btn suave" id="linCancelar">Cancelar</button>
-      <button type="submit" class="inv-btn primario">Guardar</button>
-    </div>
-  </form>
-</dialog>
 
 <style>
   .grupo { background: #fff; border: 1px solid var(--inv-borde); border-radius: 16px; padding: 6px 14px 10px; margin-bottom: 12px; }
@@ -103,6 +104,10 @@
   .marca-lin input { width: 20px; height: 20px; }
   .asignar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 0 6px; border-top: 1px solid #eef2ea; }
   .asignar select { flex: 1; min-width: 220px; }
+  .panel-linea form { display: grid; gap: 12px; } .panel-linea h2 { margin: 0; }
+  .panel-linea label { display: grid; gap: 4px; font-weight: 700; }
+  .panel-linea input, .panel-linea select { min-height: 44px; border: 1px solid var(--inv-borde); border-radius: 10px; padding: 6px 10px; font: inherit; }
+  .panel-linea .botones { display: flex; gap: 8px; justify-content: flex-end; } .panel-linea .error { color: #b91c1c; font-weight: 700; }
   .partes-titulo small { color: var(--inv-gris); }
   .parte { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 8px; margin-bottom: 8px; }
   .parte select, .parte input { min-height: 48px; }
@@ -152,12 +157,13 @@
     $('linTerc').closest('label').style.display = l ? 'none' : 'flex';
     $('linError').textContent = '';
     materialElegido();
-    dlg.showModal();
+    dlg.hidden = false;
+    dlg.scrollIntoView({ behavior: 'smooth', block: 'start' });
     (l && l.dataset.material ? document.querySelector('#partes .pCant') : $('linMaterial')).focus();
   }
   $('btnAgregar').onclick = () => abrir(null);
   document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(b.closest('.linea')));
-  $('linCancelar').onclick = () => dlg.close();
+  $('linCancelar').onclick = () => { dlg.hidden = true; };
   $('formLinea').addEventListener('submit', async e => {
     e.preventDefault();
     const material_id = materialElegido();
@@ -174,16 +180,20 @@
   const ba = $('btnAsignar');
   if (ba) ba.onclick = async () => {
     const lineas = [...document.querySelectorAll('.marcaSin:checked')].map(c => c.value);
-    if (!lineas.length) return alert('Marque los materiales');
-    if (!$('asigAct').value) return alert('Escoja la actividad');
+    const avisar = t => { ba.textContent = t; setTimeout(() => ba.textContent = 'Asignar', 3000); };
+    if (!lineas.length) return avisar('Marque los materiales');
+    if (!$('asigAct').value) return avisar('Escoja la actividad');
     const r = await invPost('/inventario/recetas/{{ maquina_id }}/asignar', { lineas, actividad_id: $('asigAct').value });
-    if (r.ok) location.reload(); else alert(r.error);
+    if (r.ok) location.reload(); else avisar('⚠️ ' + r.error);
   };
   document.querySelectorAll('.btnBorrar').forEach(b => b.onclick = async () => {
     const l = b.closest('.linea');
-    if (!confirm('¿Quitar este material de la receta?')) return;
+    if (!b.dataset.seguro) {  // dos toques en lugar de ventana de confirmación
+      b.dataset.seguro = '1'; b.textContent = '¿Quitar? Toque otra vez';
+      setTimeout(() => { delete b.dataset.seguro; b.textContent = '🗑️'; }, 4000); return;
+    }
     const r = await invPost('/inventario/recetas/linea/' + l.dataset.id + '/borrar', {});
-    if (r.ok) l.remove(); else alert(r.error);
+    if (r.ok) l.remove(); else b.textContent = '⚠️ ' + r.error;
   });
 })();
 </script>

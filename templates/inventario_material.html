@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv v-forma">
+  <a class="v-migas" href="/inventario/materiales">&larr; Materiales</a>
+  <div class="v-titulo">
+    <div>
+      <h1 style="font-size:1.45rem">{{ '✏️ ' ~ m.nombre if m else '＋ Material nuevo' }}</h1>
+      {% if m and m.anterior %}<p class="inv-sub">Antes se llamaba: {{ m.anterior }}</p>{% endif %}
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  <section class="v-paso">
+    <h2><span class="num">1</span> Nombre</h2>
+    <label class="campo">Familia (nombre estándar)
+      <select id="matFamilia"><option value="">— Sin familia: escribo el nombre —</option>
+        {% for f in familias %}<option value="{{ f }}" {{ 'selected' if m and m.familia == f else '' }}>{{ f|capitalize }}</option>{% endfor %}</select></label>
+    <div id="matCampos" class="rejilla" style="margin-top:10px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr))"></div>
+    <label class="campo" style="margin-top:10px"><span id="matNombreLbl">Nombre</span><input id="matNombre" value="{{ m.nombre if m else '' }}"></label>
+    <div class="rejilla" style="margin-top:10px">
+      <label class="campo">Categoría<select id="matCat">{% for cat in lista_categorias %}<option {{ 'selected' if (m.categoria if m else categoria) == cat else '' }}>{{ cat }}</option>{% endfor %}</select></label>
+      <label class="campo">Unidad<input id="matUnidad" list="unidades" value="{{ m.unidad if m else 'und' }}"></label>
+    </div>
+    <datalist id="unidades"><option value="und"><option value="kg"><option value="m"><option value="lámina"><option value="galón"><option value="caja"><option value="rollo"></datalist>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">2</span> Cantidades y precio</h2>
+    <div class="rejilla">
+      {% if not m %}<label class="campo">Cantidad inicial<input id="matStock" inputmode="decimal" value="0"></label>{% endif %}
+      <label class="campo">Precio c/u<input id="matPrecio" inputmode="decimal" value="{{ m.precio if m and m.precio is not none else '' }}"></label>
+      <label class="campo">Mínimo (avisa al bajar)<input id="matMinimo" inputmode="decimal" value="{{ m.minimo if m and m.minimo is not none else '' }}"></label>
+      <label class="campo">Ubicación<input id="matUbicacion" placeholder="Ej.: estante 3" value="{{ m.ubicacion if m else '' }}"></label>
+    </div>
+    <details style="margin-top:10px"><summary>⚖️ Peso de una unidad y nota</summary>
+      <label class="campo" style="margin-top:8px">Peso de una unidad (gramos)
+        <input id="matPeso" inputmode="decimal" list="pesosRef" placeholder="Escriba o busque en la tabla de tornillería" value="{{ m.peso if m and m.peso else '' }}"></label>
+      <small style="color:var(--inv-gris)">Al escribir salen los pesos del Excel de tornillería; escoja el que corresponda.</small>
+      <datalist id="pesosRef">{% for p in pesos_ref %}<option value="{{ fmt(p.peso) }} g · {{ p.nombre }}">{% endfor %}</datalist>
+      <label class="campo" style="margin-top:10px">Nota<input id="matNota" value="{{ m.nota if m else '' }}"></label>
+    </details>
+  </section>
+
+  <div class="v-pie">
+    <span class="error" id="matError"></span>
+    {% if m %}<button type="button" class="inv-btn suave" id="matArchivar" style="color:#b91c1c; margin-right:auto">Quitar de la lista</button>{% endif %}
+    <a class="inv-btn suave" href="/inventario/materiales">Cancelar</a>
+    <button class="inv-btn primario" id="matGuardar">💾 Guardar</button>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const MID = {{ (m.id if m else none)|tojson }};
+  const ATRIB = {{ (m.atributos if m else {})|tojson }};
+  const FAM = {{ familias|tojson }};
+  const FEMENINAS = ["TUERCA", "ARANDELA", "GUASA", "LAMINA", "CHUMACERA", "POLEA", "CORREA", "PINTURA", "BROCA", "PLATINA"];
+  const FEM = { GALVANIZADO: "GALVANIZADA", ZINCADO: "ZINCADA", NEGRO: "NEGRA", PAVONADO: "PAVONADA" };
+  const limpiarV = v => (v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  let forzarMat = false;
+  function atributosForm() {
+    const a = {};
+    $('matCampos').querySelectorAll('input').forEach(i => { if (i.value.trim()) a[i.dataset.clave] = i.value; });
+    return a;
+  }
+  function nombreEstandar() {  // igual que armar_nombre del servidor
+    const f = $('matFamilia').value, a = atributosForm(), partes = [f];
+    for (const c of FAM[f].campos) {
+      let v = limpiarV(a[c.clave]);
+      if (FEMENINAS.includes(f)) v = FEM[v] || v;
+      if (v) partes.push(c.formato.replace('{v}', v));
+    }
+    $('matNombre').value = partes.join(' ');
+  }
+  function pintarCampos(valores) {
+    const f = $('matFamilia').value;
+    $('matCampos').innerHTML = '';
+    $('matNombre').readOnly = !!f;
+    $('matNombreLbl').textContent = f ? 'Nombre (se arma solo)' : 'Nombre';
+    $('matCat').disabled = !!f;
+    if (!f) return;
+    $('matCat').value = FAM[f].categoria;
+    for (const c of FAM[f].campos) {
+      const l = document.createElement('label');
+      l.className = 'campo';
+      l.innerHTML = c.etiqueta + (c.obligatorio ? ' *' : '') + `<input data-clave="${c.clave}" list="dl-${c.clave}-${f}" autocomplete="off" style="text-transform:uppercase">`
+        + `<datalist id="dl-${c.clave}-${f}">${c.opciones.map(o => `<option value="${o.replace(/"/g, '&quot;')}">`).join('')}</datalist>`;
+      const inp = l.querySelector('input');
+      inp.value = (valores || {})[c.clave] || '';
+      inp.addEventListener('input', nombreEstandar);
+      $('matCampos').appendChild(l);
+    }
+    nombreEstandar();
+  }
+  $('matFamilia').addEventListener('change', () => pintarCampos({}));
+  pintarCampos(ATRIB);
+  const arch = $('matArchivar');
+  if (arch) arch.onclick = async () => {  // dos toques en lugar de ventana de confirmación
+    if (!arch.dataset.seguro) { arch.dataset.seguro = '1'; arch.textContent = '¿Seguro? Toque otra vez (el historial se conserva)'; setTimeout(() => { delete arch.dataset.seguro; arch.textContent = 'Quitar de la lista'; }, 4000); return; }
+    const r = await invPost('/inventario/material/' + MID + '/archivar', {});
+    if (r.ok) location.href = '/inventario/materiales'; else $('matError').textContent = r.error;
+  };
+  $('matGuardar').onclick = async () => {
+    const r = await invPost('/inventario/material', {
+      id: MID, nombre: $('matNombre').value, categoria: $('matCat').value, unidad: $('matUnidad').value,
+      familia: $('matFamilia').value, atributos: atributosForm(), forzar: forzarMat,
+      precio: $('matPrecio').value, minimo: $('matMinimo').value, stock: $('matStock') ? $('matStock').value : '0',
+      ubicacion: $('matUbicacion').value, nota: $('matNota').value,
+      peso: ($('matPeso').value.match(/[\d.,]+/) || [''])[0].replace(/\.(?=\d{3})/g, '').replace(',', '.'),
+    });
+    if (r.estado === 409) { forzarMat = true; $('matError').textContent = r.error + ' Toque Guardar otra vez para confirmar.'; return; }
+    if (r.ok) location.href = '/inventario/materiales' + (MID ? '?hecho=' + MID : ''); else $('matError').textContent = r.error;
+  };
+})();
+</script>
+{% endblock %}

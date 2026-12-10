@@ -4,7 +4,7 @@
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      <a class="volver" href="/inventario/pedidos">&larr; Pedidos</a>
+      <a class="v-migas" href="/inventario/pedidos">&larr; Pedidos</a>
       <h1>📋 Orden {{ p.orden }} · {{ p.producto }} × {{ p.cantidad }}</h1>
       <p class="inv-sub">Pedido del {{ p.fecha }}{% if p.por %} por {{ p.por }}{% endif %}{% if p.nota %} · {{ p.nota }}{% endif %}.
         Escriba cuánto entrega de cada material (ya viene lo que falta) y toque «Entregar».</p>
@@ -83,19 +83,19 @@
     const r = await invPost('/inventario/pedidos/{{ p.id }}/entregar', { items, forzar });
     if (r.ok) return location.reload();
     btn.disabled = false;
-    if (r.estado === 409 && confirm(r.error)) return enviar(true);
     document.getElementById('error').textContent = r.error;
+    if (r.estado === 409) { btn.dataset.forzar = '1'; btn.textContent = 'Sí, entregar igual'; }
   }
-  if (btn) btn.onclick = () => enviar(false);
+  if (btn) btn.onclick = () => enviar(!!btn.dataset.forzar);
   const com = document.getElementById('btnCompras');
   if (com) com.onclick = async () => {
     const r = await invPost('/compras/desde_pedido/{{ p.id }}', {});
-    if (!r.ok) return alert(r.error);
-    alert(r.datos.cantidad ? 'Listo: ' + r.datos.cantidad + ' materiales quedaron en «Por comprar».' : 'Eso ya estaba pedido a compras.');
+    if (!r.ok) { document.getElementById('error').textContent = r.error; return; }
+    try { sessionStorage.setItem('invHecho', r.datos.cantidad ? '✓ ' + r.datos.cantidad + ' materiales quedaron en «Por comprar»' : '✓ Eso ya estaba pedido a compras'); } catch (e) {}
     location.reload();
   };
   const act = document.getElementById('btnActualizar');
-  if (act) act.onclick = async () => { const r = await invPost('/inventario/pedidos/{{ p.id }}/actualizar', {}); if (r.ok) location.reload(); else alert(r.error); };
+  if (act) act.onclick = async () => { const r = await invPost('/inventario/pedidos/{{ p.id }}/actualizar', {}); if (r.ok) location.reload(); else document.getElementById('error').textContent = r.error; };
 })();
 </script>
 {% endblock %}

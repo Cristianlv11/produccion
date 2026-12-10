@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from database import db
 from routers.nomenclatura import FAMILIAS, ORDEN_FAMILIAS, armar_nombre, faltantes, limpiar
@@ -273,20 +273,14 @@ def _plantilla(request: Request, nombre: str, contexto: dict):
 
 # ===================== Materiales =====================
 
-@router.get("/inventario", response_class=HTMLResponse)
-def ver_inventario(request: Request):
-    _permitido(request)
-    conn = db()
-    c = conn.cursor()
-    asegurar_schema_inventario(c)
-    conn.commit()
+def _materiales(c, material_id=None):
     c.execute("""
         SELECT m.id, m.codigo, m.nombre, m.categoria, m.unidad, m.stock, m.stock_minimo, m.precio, m.ubicacion, m.nota,
                (SELECT MAX(fecha) FROM inv_movimientos v WHERE v.material_id = m.id), m.peso_gr, m.familia, m.atributos, m.nombre_anterior
-        FROM inv_materiales m WHERE COALESCE(m.activo, TRUE) = TRUE
+        FROM inv_materiales m WHERE COALESCE(m.activo, TRUE) = TRUE AND (%s::int IS NULL OR m.id = %s::int)
         ORDER BY m.categoria, m.nombre
-    """)
-    materiales = [{
+    """, (material_id, material_id))
+    return [{
         "id": r[0], "codigo": r[1] or "", "nombre": r[2], "categoria": r[3], "unidad": r[4],
         "stock": r[5], "minimo": r[6], "precio": r[7], "ubicacion": r[8] or "", "nota": r[9] or "",
         "valor": (r[5] * r[7]) if (r[7] is not None and r[5] > 0) else None,
@@ -295,25 +289,93 @@ def ver_inventario(request: Request):
         "bajo": r[6] is not None and r[5] <= r[6],
         "negativo": r[5] < 0,
     } for r in c.fetchall()]
-    c.execute("SELECT nombre, peso_gr FROM inv_pesos_ref ORDER BY nombre")
-    pesos_ref = [{"nombre": r[0], "peso": r[1]} for r in c.fetchall()]
-    conn.close()
-    por_cat = {}
-    for m in materiales:
-        por_cat[m["categoria"]] = por_cat.get(m["categoria"], 0) + 1
-    resumen = {
+
+
+def _resumen(materiales):
+    return {
         "total": len(materiales),
         "valor": sum((m["valor"] for m in materiales if m["valor"]), Decimal(0)),
         "sin_precio": sum(1 for m in materiales if m["precio"] is None),
         "bajos": sum(1 for m in materiales if m["bajo"]),
         "negativos": sum(1 for m in materiales if m["negativo"]),
+        "agotados": sum(1 for m in materiales if m["stock"] == 0),
     }
+
+
+@router.get("/inventario", response_class=HTMLResponse)
+def inicio_inventario(request: Request):
+    """Inicio del inventario: el lector de códigos arriba, lo pendiente y las secciones en tarjetas grandes."""
+    _permitido(request)
+    conn = db()
+    c = conn.cursor()
+    asegurar_schema_inventario(c)
+    conn.commit()
+    materiales = _materiales(c)
+    pedidos = 0
+    try:
+        c.execute("""SELECT COUNT(*) FROM inv_pedidos p JOIN ordenes o ON o.id = p.orden_id
+                     WHERE EXISTS (SELECT 1 FROM inv_pedido_lineas pl WHERE pl.pedido_id = p.id AND pl.entregado < pl.requerido)""")
+        pedidos = c.fetchone()[0]
+    except Exception as e:  # noqa: BLE001 — el inicio no se cae si aún no existen los pedidos
+        print("Pedidos pendientes:", e)
+        conn.rollback()
+    conn.close()
+    nombre = (str(request.session.get("username") or "").split(".")[0] or "").capitalize()
+    return _plantilla(request, "inventario_inicio.html", {
+        "resumen": _resumen(materiales), "pedidos_pendientes": pedidos, "pestana": "inicio", "nombre": nombre,
+        "codigos": {m["codigo"].upper(): m["id"] for m in materiales if m["codigo"]}})
+
+
+@router.get("/inventario/materiales", response_class=HTMLResponse)
+def ver_inventario(request: Request):
+    _permitido(request)
+    conn = db()
+    c = conn.cursor()
+    asegurar_schema_inventario(c)
+    conn.commit()
+    materiales = _materiales(c)
+    conn.close()
+    por_cat = {}
+    for m in materiales:
+        por_cat[m["categoria"]] = por_cat.get(m["categoria"], 0) + 1
     categorias = [(cat, por_cat.get(cat, 0)) for cat in CATEGORIAS]
     return _plantilla(request, "inventario.html", {
-        "materiales": materiales, "categorias": categorias, "lista_categorias": CATEGORIAS,
-        "resumen": resumen, "hoy": datetime.now(TZ).date().isoformat(), "pestana": "materiales", "pesos_ref": pesos_ref,
-        "familias": familias_para_pagina(), "sin_estandar": sum(1 for m in materiales if not m["familia"]),
+        "materiales": materiales, "categorias": categorias, "resumen": _resumen(materiales), "pestana": "materiales",
+        "sin_estandar": sum(1 for m in materiales if not m["familia"]),
     })
+
+
+@router.get("/inventario/material/{mid}/mover", response_class=HTMLResponse)
+def pantalla_mover(request: Request, mid: int, tipo: str = "entrega", volver: str = ""):
+    """Entra, sale o contar un material, en su propia pantalla (desde la lista o desde el lector de códigos)."""
+    _permitido(request)
+    conn = db()
+    c = conn.cursor()
+    m = (_materiales(c, mid) or [None])[0]
+    conn.close()
+    if not m:
+        return RedirectResponse("/inventario/materiales", 303)
+    volver = volver if volver.startswith("/inventario") else "/inventario/materiales"
+    return _plantilla(request, "inventario_mover.html", {
+        "m": m, "tipo": tipo if tipo in ("entrada", "entrega", "ajuste") else "entrega", "volver": volver,
+        "hoy": datetime.now(TZ).date().isoformat(), "pestana": "materiales"})
+
+
+@router.get("/inventario/material/{mid}", response_class=HTMLResponse)
+def pantalla_material(request: Request, mid: str, categoria: str = ""):
+    """Material nuevo o editar material, en su propia pantalla."""
+    _permitido(request)
+    conn = db()
+    c = conn.cursor()
+    m = (_materiales(c, int(mid)) or [None])[0] if mid.isdigit() else None
+    c.execute("SELECT nombre, peso_gr FROM inv_pesos_ref ORDER BY nombre")
+    pesos_ref = [{"nombre": r[0], "peso": r[1]} for r in c.fetchall()]
+    conn.close()
+    if mid != "nuevo" and not m:
+        return RedirectResponse("/inventario/materiales", 303)
+    return _plantilla(request, "inventario_material.html", {
+        "m": m, "lista_categorias": CATEGORIAS, "categoria": categoria if categoria in CATEGORIAS else "Otros",
+        "familias": familias_para_pagina(), "pesos_ref": pesos_ref, "pestana": "materiales"})
 
 
 @router.post("/inventario/material")
@@ -484,6 +546,36 @@ def ver_movimientos(request: Request, material: int = 0, tipo: str = "", desde: 
 
 # ===================== Fundición y mecanizado =====================
 
+def _piezas(c, pieza_id=None):
+    c.execute("""SELECT id, codigo, nombre, medida, sin_procesar, en_mecanizado, arreglar, devolver, en_planta, nota,
+                        COALESCE(pasa_fundicion, TRUE)
+                 FROM inv_piezas WHERE COALESCE(activo, TRUE) = TRUE AND (%s::int IS NULL OR id = %s::int) ORDER BY codigo""",
+              (pieza_id, pieza_id))
+    return [{
+        "id": r[0], "codigo": r[1] or "", "nombre": r[2], "medida": r[3] or "",
+        "sin_procesar": r[4], "en_mecanizado": r[5], "arreglar": r[6], "devolver": r[7], "en_planta": r[8],
+        "nota": r[9] or "", "pasa_fundicion": r[10],
+    } for r in c.fetchall()]
+
+
+@router.get("/inventario/fundicion/pieza/{pid}", response_class=HTMLResponse)
+def pantalla_pieza(request: Request, pid: str, accion: str = "mover"):
+    """Mover piezas, ajustar el conteo o editar una pieza de fundición, en su propia pantalla."""
+    _permitido(request)
+    conn = db()
+    c = conn.cursor()
+    p = (_piezas(c, int(pid)) or [None])[0] if pid.isdigit() else None
+    conn.close()
+    if pid != "nueva" and not p:
+        return RedirectResponse("/inventario/fundicion", 303)
+    if not p:
+        accion = "editar"
+    return _plantilla(request, "inventario_pieza.html", {
+        "p": p, "accion": accion if accion in ("mover", "ajustar", "editar") else "mover", "estados": ESTADOS_PIEZA,
+        "movimientos": [(k, v[0], NOMBRE_ESTADO.get(v[1], "afuera"), NOMBRE_ESTADO.get(v[2], "afuera")) for k, v in MOVS_PIEZA.items()],
+        "hoy": datetime.now(TZ).date().isoformat(), "pestana": "fundicion"})
+
+
 @router.get("/inventario/fundicion", response_class=HTMLResponse)
 def ver_fundicion(request: Request):
     _permitido(request)
@@ -491,14 +583,7 @@ def ver_fundicion(request: Request):
     c = conn.cursor()
     asegurar_schema_inventario(c)
     conn.commit()
-    c.execute("""SELECT id, codigo, nombre, medida, sin_procesar, en_mecanizado, arreglar, devolver, en_planta, nota,
-                        COALESCE(pasa_fundicion, TRUE)
-                 FROM inv_piezas WHERE COALESCE(activo, TRUE) = TRUE ORDER BY codigo""")
-    piezas = [{
-        "id": r[0], "codigo": r[1] or "", "nombre": r[2], "medida": r[3] or "",
-        "sin_procesar": r[4], "en_mecanizado": r[5], "arreglar": r[6], "devolver": r[7], "en_planta": r[8],
-        "nota": r[9] or "", "pasa_fundicion": r[10],
-    } for r in c.fetchall()]
+    piezas = _piezas(c)
     c.execute("""SELECT DISTINCT ON (pieza_id) pieza_id, tipo, cantidad FROM inv_movs_piezas
                  WHERE NOT COALESCE(importado, FALSE) AND creado > NOW() - INTERVAL '7 days' ORDER BY pieza_id, id DESC""")
     ultimos = {r[0]: f"{MOVS_PIEZA[r[1]][0]} · {fmt(r[2])}" for r in c.fetchall() if r[1] in MOVS_PIEZA}

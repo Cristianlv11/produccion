@@ -43,17 +43,11 @@
         {{ item("/cambiar_password", "🔑 Mi clave", none) }}
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "inventario" %}
-        {{ item("/inventario", "Materiales", none) }}
+        {{ item("/inventario", "Inicio", none) }}
+        {{ item("/inventario/materiales", "Materiales", ["/inventario/materiales", "/inventario/material/"]) }}
         {{ item("/inventario/pedidos", "Pedidos", ["/inventario/pedidos"]) }}
-        {{ item("/inventario/fundicion", "Fundición y mecanizado", none) }}
+        {{ item("/inventario/fundicion", "Fundición", none) }}
         {{ item("/laminas", "Láminas", ["/laminas"]) }}
-        {{ item("/terminados", "Terminados", none) }}
-        {{ item("/inventario/movimientos", "Movimientos", none) }}
-        {{ item("/inventario/herramientas", "Herramientas", none) }}
-        {{ item("/inventario/etiquetas", "Etiquetas", none) }}
-        {{ item("/inventario/nombres", "Nombres", none) }}
-        {{ item("/inventario/repetidos", "Repetidos", none) }}
-        {{ item("/inventario/recetas", "Recetas", none) }}
         {{ item("/compras", "Compras", ["/compras"]) }}
         {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>

@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set cortos = {"sin_procesar": "Llegó de fundición", "en_mecanizado": "En mecanizado", "arreglar": "Por arreglar",
+                 "devolver": "Para devolver", "en_planta": "Lista en planta"} %}
+<div class="inv v-forma">
+  <a class="v-migas" href="/inventario/fundicion">&larr; Fundición</a>
+  <div class="v-titulo">
+    <div>
+      <h1 style="font-size:1.45rem">{% if p %}{{ p.nombre }} {{ p.medida }}{% else %}＋ Pieza nueva{% endif %}</h1>
+      {% if p %}<p class="inv-sub">{{ p.codigo }}{% if p.nota %} · {{ p.nota }}{% endif %}</p>{% endif %}
+    </div>
+  </div>
+
+  {% include "_inventario_tabs.html" %}
+
+  {% if p %}
+  <div class="inv-chips" style="margin-bottom:12px">
+    <a class="chip {{ 'activo' if accion == 'mover' else '' }}" href="?accion=mover">↔️ Mover</a>
+    <a class="chip {{ 'activo' if accion == 'ajustar' else '' }}" href="?accion=ajustar">🔢 Ajustar conteo</a>
+    <a class="chip {{ 'activo' if accion == 'editar' else '' }}" href="?accion=editar">✏️ Datos</a>
+  </div>
+  <section class="v-paso">
+    <div class="inv-estados">
+      {% for k, _ in estados if p.pasa_fundicion or k not in ('sin_procesar', 'devolver') %}
+      <div class="inv-estado {{ 'cero' if not p[k] else '' }}"><b class="{{ 'negativo' if p[k] < 0 else '' }}">{{ fmt(p[k]) if p[k] else '0' }}</b><small>{{ cortos[k] }}</small></div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if accion == 'mover' %}
+  <section class="v-paso">
+    <h2><span class="num">1</span> ¿Qué pasó con las piezas?</h2>
+    <div class="inv-flujo">
+      {% for k, texto, de, a in movimientos if p.pasa_fundicion or k not in ('llega_fundicion', 'a_devolver', 'devuelta') %}
+      <button type="button" class="inv-btn suave opcion" data-tipo="{{ k }}">{{ texto }}<small>{% if k == 'sale_mecanizado' and not p.pasa_fundicion %}de «afuera» a «{{ a }}»{% else %}de «{{ de }}» a «{{ a }}»{% endif %}</small></button>
+      {% endfor %}
+    </div>
+  </section>
+  <section class="v-paso">
+    <h2><span class="num">2</span> ¿Cuántas?</h2>
+    <input id="moverCant" class="mv-cant" inputmode="decimal" autocomplete="off"
+           style="width:100%; box-sizing:border-box; border:1px solid var(--inv-borde); border-radius:12px; font-size:2rem; font-weight:800; text-align:center; min-height:64px">
+    <div class="rejilla" style="margin-top:10px">
+      <label class="campo">Taller<input id="moverTaller" list="talleres" placeholder="Juan, Alberto…"></label>
+      <label class="campo">Fecha<input id="moverFecha" type="date" value="{{ hoy }}"></label>
+    </div>
+    <datalist id="talleres"><option value="Juan"><option value="Alberto"><option value="Fundición"></datalist>
+    <label class="campo" style="margin-top:10px">Nota (opcional)<input id="moverNota"></label>
+  </section>
+
+  {% elif accion == 'ajustar' %}
+  <section class="v-paso">
+    <h2><span class="num">1</span> ¿Cuántas hay de verdad?</h2>
+    <p class="inv-sub">Escriba cuántas hay en cada lugar. Queda registrado como ajuste en el historial.</p>
+    <div class="rejilla">
+      {% for k, _ in estados if p.pasa_fundicion or k not in ('sin_procesar', 'devolver') %}
+      <label class="campo">{{ cortos[k] }}<input class="ajuste" data-col="{{ k }}" inputmode="decimal"
+        value="{{ '' if p[k] < 0 else fmt(p[k]) }}" placeholder="{{ ('Estaba en ' ~ fmt(p[k]) ~ ': escriba lo real') if p[k] < 0 else '' }}"></label>
+      {% endfor %}
+    </div>
+    <label class="campo" style="margin-top:10px">¿Por qué? (opcional)<input id="ajusteNota" placeholder="Ej.: conteo físico, se habían registrado mal"></label>
+  </section>
+
+  {% else %}
+  <section class="v-paso">
+    <h2><span class="num">1</span> Datos de la pieza</h2>
+    <div class="rejilla">
+      <label class="campo">Pieza<input id="piezaNombre" placeholder="Ej.: Pechera" value="{{ p.nombre if p else '' }}"></label>
+      <label class="campo">Medida<input id="piezaMedida" placeholder='Ej.: 2 1/2"' value="{{ p.medida if p else '' }}"></label>
+    </div>
+    <label class="campo" style="margin-top:10px">Nota<input id="piezaNota" value="{{ p.nota if p else '' }}"></label>
+    <label style="display:flex; gap:10px; align-items:center; margin-top:12px"><input type="checkbox" id="piezaFundicion" style="width:22px; height:22px" {{ 'checked' if (not p or p.pasa_fundicion) else '' }}>
+      <span>Viene de fundición <small style="color:var(--inv-gris)">(desmárquelo si va directo a mecanizado, como los cilindros)</small></span></label>
+  </section>
+  {% endif %}
+
+  <div class="v-pie">
+    <span class="error" id="error"></span>
+    <a class="inv-btn suave" href="/inventario/fundicion">Cancelar</a>
+    <button class="inv-btn primario" id="guardar">{{ 'Guardar conteo' if accion == 'ajustar' else 'Guardar' }}</button>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const PID = {{ (p.id if p else none)|tojson }}, ACCION = {{ accion|tojson }};
+  const listo = () => { try { sessionStorage.setItem('invHecho', '✓ Guardado'); } catch (e) {} location.href = '/inventario/fundicion'; };
+  let tipo = '';
+  document.querySelectorAll('.opcion').forEach(b => b.addEventListener('click', () => {
+    tipo = b.dataset.tipo;
+    document.querySelectorAll('.opcion').forEach(x => x.classList.toggle('elegido', x === b));
+    $('error').textContent = ''; $('moverCant').focus();
+  }));
+  $('guardar').onclick = async () => {
+    let r;
+    if (ACCION === 'mover') {
+      if (!tipo) { $('error').textContent = 'Toque primero qué pasó con las piezas'; return; }
+      r = await invPost('/inventario/fundicion/movimiento', {
+        pieza_id: PID, tipo, cantidad: $('moverCant').value, taller: $('moverTaller').value,
+        nota: $('moverNota').value, fecha: $('moverFecha').value });
+    } else if (ACCION === 'ajustar') {
+      const d = { nota: $('ajusteNota').value };
+      document.querySelectorAll('.ajuste').forEach(i => d[i.dataset.col] = i.value.trim() === '' ? '0' : i.value.replace(/\./g, ''));
+      r = await invPost('/inventario/fundicion/pieza/' + PID + '/ajustar', d);
+    } else {
+      r = await invPost('/inventario/fundicion/pieza', {
+        id: PID, nombre: $('piezaNombre').value, medida: $('piezaMedida').value, nota: $('piezaNota').value,
+        pasa_fundicion: $('piezaFundicion').checked });
+    }
+    if (r.ok) listo(); else $('error').textContent = r.error;
+  };
+})();
+</script>
+{% endblock %}

@@ -1,29 +1,20 @@
 {# Parte común de las páginas de inventario: estilos, pestañas (computador), barra de abajo (celular) y ayudas de JS #}
-<link rel="stylesheet" href="/static/inventario.css?v=20261130b">
+<link rel="stylesheet" href="/static/inventario.css?v=20261210b">
+{# Inventario va por niveles: Inicio (lector + tarjetas) → cada sección → cada acción en su propia pantalla.
+   En el celular la barra de abajo lleva a lo de todos los días; lo demás está en el inicio. #}
 {% set secciones = [
-  ("materiales", "/inventario", "📦", "Materiales"),
+  ("inicio", "/inventario", "🏠", "Inicio"),
+  ("materiales", "/inventario/materiales", "📦", "Materiales"),
   ("pedidos", "/inventario/pedidos", "📋", "Pedidos"),
   ("fundicion", "/inventario/fundicion", "🏭", "Fundición"),
-  ("movimientos", "/inventario/movimientos", "🕑", "Movimientos"),
-  ("herramientas", "/inventario/herramientas", "🛠️", "Herramientas"),
-  ("etiquetas", "/inventario/etiquetas", "🏷️", "Etiquetas"),
-  ("nombres", "/inventario/nombres", "🔤", "Nombres estándar"),
-  ("repetidos", "/inventario/repetidos", "🔁", "Repetidos"),
-  ("recetas", "/inventario/recetas", "🧾", "Recetas"),
-  ("compras", "/compras", "🛒", "Compras"),
 ] %}
-{% if request.session.get("role") == "admin" %}
-<nav class="inv-tabs" aria-label="Secciones del inventario">
-  {% for clave, href, ico, texto in secciones %}
-  <a href="{{ href }}" {% if pestana == clave %}class="activo" aria-current="page"{% endif %}>{{ ico }} {{ texto }}</a>
-  {% endfor %}
-</nav>
-{% endif %}
+{% if not sin_tabs %}
 <nav class="inv-abajo" aria-label="Secciones del inventario">
-  {% for clave, href, ico, texto in secciones if clave != 'etiquetas' %}
+  {% for clave, href, ico, texto in secciones %}
   <a href="{{ href }}" {% if pestana == clave %}class="activo" aria-current="page"{% endif %}><span>{{ ico }}</span>{{ texto }}</a>
   {% endfor %}
 </nav>
+{% endif %}
 <script>
   // Envía JSON y devuelve {ok, datos, estado, error}; los errores del servidor vienen en «detail»
   async function invPost(url, datos) {
@@ -35,4 +26,14 @@
   // Dentro de la app del celular existe window.InventarioApp: permite leer códigos con la cámara
   const invEnApp = !!window.InventarioApp;
   if (invEnApp) document.body.classList.add('en-app');
+  // Al volver de guardar un movimiento: aviso verde arriba con lo que quedó
+  document.addEventListener('DOMContentLoaded', () => {
+    let t = null; try { t = sessionStorage.getItem('invHecho'); sessionStorage.removeItem('invHecho'); } catch (e) {}
+    const inv = document.querySelector('.inv');
+    if (!t || !inv) return;
+    const d = document.createElement('div');
+    d.textContent = t; d.setAttribute('role', 'status');
+    d.style.cssText = 'background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:14px;padding:12px 16px;font-weight:800;margin-bottom:12px';
+    inv.prepend(d); setTimeout(() => d.remove(), 6000);
+  });
 </script>

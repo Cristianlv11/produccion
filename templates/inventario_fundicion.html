@@ -4,12 +4,13 @@
 {% set cortos = {"sin_procesar": "Llegó de fundición", "en_mecanizado": "En mecanizado", "arreglar": "Por arreglar",
                  "devolver": "Para devolver", "en_planta": "Lista en planta"} %}
 <div class="inv">
+  <a class="v-migas" href="/inventario">&larr; Inicio</a>
   <div class="inv-cabeza">
     <div>
       <h1>🏭 Fundición y mecanizado</h1>
       <p class="inv-sub">Piezas que van a los talleres de afuera. Toque <b>Mover</b> cuando lleguen o salgan piezas.</p>
     </div>
-    <div class="inv-acciones"><button class="inv-btn primario" id="btnNuevaPieza">＋ Pieza nueva</button></div>
+    <div class="inv-acciones"><a class="inv-btn primario" href="/inventario/fundicion/pieza/nueva">＋ Pieza nueva</a></div>
   </div>
 
   {% include "_inventario_tabs.html" %}
@@ -19,7 +20,7 @@
     <article class="inv-pieza {{ '' if p.pasa_fundicion else 'sin-fundicion' }}" data-id="{{ p.id }}" data-nombre="{{ p.nombre }}" data-medida="{{ p.medida }}" data-nota="{{ p.nota }}"
       data-fundicion="{{ '1' if p.pasa_fundicion else '0' }}"
       {% for k, _ in estados %}data-{{ k }}="{{ p[k] }}" {% endfor %}>
-      <div class="inv-mat-top"><span>{{ p.codigo }}</span><button class="inv-btn suave btnEditar" type="button" style="min-height:36px; padding:0 10px">✏️</button></div>
+      <div class="inv-mat-top"><span>{{ p.codigo }}</span><a class="inv-btn suave" href="/inventario/fundicion/pieza/{{ p.id }}?accion=editar" style="min-height:36px; padding:0 10px" aria-label="Editar pieza">✏️</a></div>
       <div>
         <div class="inv-mat-nombre">{{ p.nombre }} {{ p.medida }}</div>
         {% if p.nota %}<div class="inv-mat-nota">{{ p.nota }}</div>{% endif %}
@@ -29,9 +30,9 @@
         <div class="inv-estado {{ 'cero' if not p[k] else '' }}"><b class="{{ 'negativo' if p[k] < 0 else '' }}">{{ fmt(p[k]) if p[k] else '0' }}</b><small>{{ cortos[k] }}</small></div>
         {% endfor %}
       </div>
-      <button class="inv-btn primario btnMover" type="button">↔️ Mover piezas</button>
+      <a class="inv-btn primario" href="/inventario/fundicion/pieza/{{ p.id }}?accion=mover">↔️ Mover piezas</a>
       <div class="inv-pieza-mas">
-        <button class="inv-btn suave btnAjustar" type="button">🔢 Ajustar conteo</button>
+        <a class="inv-btn suave" href="/inventario/fundicion/pieza/{{ p.id }}?accion=ajustar">🔢 Ajustar conteo</a>
         {% if p.ultimo %}<button class="inv-btn suave btnDeshacer" type="button" data-ultimo="{{ p.ultimo }}" title="Deshacer: {{ p.ultimo }}">↶ Deshacer</button>{% endif %}
       </div>
     </article>
@@ -59,151 +60,19 @@
   {% endif %}
 </div>
 
-<dialog class="inv-dialog" id="dlgMover">
-  <form method="dialog" id="formMover">
-    <h2>↔️ Mover piezas</h2>
-    <p class="sub" id="moverPieza"></p>
-    <div class="inv-flujo">
-      {% for k, texto, de, a in movimientos %}
-      <button type="button" class="inv-btn suave opcion" data-tipo="{{ k }}" data-de="{{ de }}" data-a="{{ a }}">{{ texto }}<small>de «{{ de }}» a «{{ a }}»</small></button>
-      {% endfor %}
-    </div>
-    <label>¿Cuántas?<input id="moverCant" class="grande" inputmode="decimal" required></label>
-    <div class="fila2">
-      <label>Taller<input id="moverTaller" list="talleres" placeholder="Juan, Alberto…"></label>
-      <label>Fecha<input id="moverFecha" type="date" value="{{ hoy }}"></label>
-    </div>
-    <datalist id="talleres"><option value="Juan"><option value="Alberto"><option value="Fundición"></datalist>
-    <label>Nota (opcional)<input id="moverNota"></label>
-    <div class="error" id="moverError"></div>
-    <div class="botones">
-      <button type="button" class="inv-btn suave" id="moverCancelar">Cancelar</button>
-      <button type="submit" class="inv-btn primario" id="moverGuardar">Guardar</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog class="inv-dialog" id="dlgAjuste">
-  <form method="dialog" id="formAjuste">
-    <h2>🔢 Ajustar conteo</h2>
-    <p class="sub" id="ajustePieza"></p>
-    <p class="sub">Escriba cuántas hay de verdad en cada lugar. Queda registrado como ajuste en el historial.</p>
-    {% for k, _ in estados %}
-    <label>{{ cortos[k] }}<input class="grande ajuste" data-col="{{ k }}" inputmode="decimal"></label>
-    {% endfor %}
-    <label>¿Por qué? (opcional)<input id="ajusteNota" placeholder="Ej.: conteo físico, se habían registrado mal"></label>
-    <div class="error" id="ajusteError"></div>
-    <div class="botones">
-      <button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
-      <button type="submit" class="inv-btn primario">Guardar conteo</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog class="inv-dialog" id="dlgPieza">
-  <form method="dialog" id="formPieza">
-    <h2 id="piezaTitulo">Pieza nueva</h2>
-    <div class="fila2">
-      <label>Pieza<input id="piezaNombre" required placeholder="Ej.: Pechera"></label>
-      <label>Medida<input id="piezaMedida" placeholder='Ej.: 2 1/2"'></label>
-    </div>
-    <label>Nota<input id="piezaNota"></label>
-    <label style="display:flex; gap:10px; align-items:center"><input type="checkbox" id="piezaFundicion" style="width:22px; height:22px">
-      Viene de fundición <small style="color:var(--inv-gris)">(desmárquelo si va directo a mecanizado, como los cilindros)</small></label>
-    <div class="error" id="piezaError"></div>
-    <div class="botones">
-      <button type="button" class="inv-btn suave" id="piezaCancelar">Cancelar</button>
-      <button type="submit" class="inv-btn primario">Guardar</button>
-    </div>
-  </form>
-</dialog>
-
 <script>
 (function () {
   const $ = id => document.getElementById(id);
-  const dlg = $('dlgMover');
-  let pieza = null, tipo = '';
-  document.querySelectorAll('.opcion').forEach(b => b.addEventListener('click', () => {
-    tipo = b.dataset.tipo;
-    document.querySelectorAll('.opcion').forEach(x => x.classList.toggle('elegido', x === b));
-    $('moverGuardar').textContent = 'Guardar'; $('moverError').textContent = '';
-    $('moverCant').focus();
-  }));
-  document.querySelectorAll('.btnMover').forEach(b => b.addEventListener('click', () => {
-    pieza = b.closest('.inv-pieza'); tipo = '';
-    document.querySelectorAll('.opcion').forEach(x => x.classList.remove('elegido'));
-    $('moverPieza').textContent = pieza.dataset.nombre + ' ' + pieza.dataset.medida;
-    const conFundicion = pieza.dataset.fundicion === '1';
-    document.querySelectorAll('.opcion').forEach(x => {
-      x.hidden = !conFundicion && ['llega_fundicion', 'a_devolver', 'devuelta'].includes(x.dataset.tipo);
-      if (x.dataset.tipo === 'sale_mecanizado') x.querySelector('small').textContent = conFundicion ? 'de «' + x.dataset.de + '» a «' + x.dataset.a + '»' : 'de «afuera» a «' + x.dataset.a + '»';
-    });
-    ['moverCant', 'moverTaller', 'moverNota'].forEach(id => $(id).value = '');
-    $('moverError').textContent = ''; $('moverGuardar').textContent = 'Guardar';
-    dlg.showModal();
-  }));
-  $('moverCancelar').onclick = () => dlg.close();
-  $('formMover').addEventListener('submit', async e => {
-    e.preventDefault();
-    if (!tipo) { $('moverError').textContent = 'Toque primero qué pasó con las piezas'; return; }
-    const r = await invPost('/inventario/fundicion/movimiento', {
-      pieza_id: pieza.dataset.id, tipo, cantidad: $('moverCant').value, taller: $('moverTaller').value,
-      nota: $('moverNota').value, fecha: $('moverFecha').value,
-    });
-    if (r.ok) location.reload(); else $('moverError').textContent = r.error;
-  });
-
-  // Ajustar conteo: arranca con lo que dice el sistema (los negativos en blanco para que se vean)
-  let ajustando = null;
-  document.querySelectorAll('.btnAjustar').forEach(b => b.addEventListener('click', () => {
-    ajustando = b.closest('.inv-pieza');
-    $('ajustePieza').textContent = ajustando.dataset.nombre + ' ' + ajustando.dataset.medida;
-    document.querySelectorAll('.ajuste').forEach(i => {
-      i.closest('label').hidden = ajustando.dataset.fundicion !== '1' && ['sin_procesar', 'devolver'].includes(i.dataset.col);
-      const v = parseFloat(String(ajustando.dataset[i.dataset.col] || '0').replace(',', '.')) || 0;
-      i.value = v < 0 ? '' : String(v).replace('.', ',');
-      i.placeholder = v < 0 ? 'Estaba en ' + v + ': escriba lo real' : '';
-    });
-    $('ajusteNota').value = ''; $('ajusteError').textContent = '';
-    $('dlgAjuste').showModal();
-  }));
-  $('formAjuste').addEventListener('submit', async e => {
-    e.preventDefault();
-    const d = { nota: $('ajusteNota').value };
-    document.querySelectorAll('.ajuste').forEach(i => d[i.dataset.col] = i.value.trim() === '' ? '0' : i.value);
-    const r = await invPost('/inventario/fundicion/pieza/' + ajustando.dataset.id + '/ajustar', d);
-    if (r.ok) location.reload(); else $('ajusteError').textContent = r.error;
-  });
   document.querySelectorAll('.btnDeshacer').forEach(b => b.addEventListener('click', async () => {
     const p = b.closest('.inv-pieza');
-    if (!confirm('¿Deshacer el último movimiento de ' + p.dataset.nombre + ' ' + p.dataset.medida + '?\n\n' + b.dataset.ultimo)) return;
+    if (!b.dataset.seguro) {  // dos toques en lugar de ventana de confirmación
+      b.dataset.seguro = '1'; b.textContent = '¿Deshacer «' + b.dataset.ultimo + '»? Toque otra vez';
+      setTimeout(() => { delete b.dataset.seguro; b.textContent = '↶ Deshacer'; }, 4000); return;
+    }
     const r = await invPost('/inventario/fundicion/pieza/' + p.dataset.id + '/deshacer', {});
-    if (r.ok) location.reload(); else alert(r.error);
+    if (r.ok) location.reload(); else b.textContent = '⚠️ ' + r.error;
   }));
 
-  const dlgP = $('dlgPieza');
-  let editando = null;
-  function abrir(p) {
-    editando = p;
-    $('piezaTitulo').textContent = p ? 'Editar pieza' : 'Pieza nueva';
-    $('piezaNombre').value = p ? p.dataset.nombre : '';
-    $('piezaMedida').value = p ? p.dataset.medida : '';
-    $('piezaNota').value = p ? p.dataset.nota : '';
-    $('piezaFundicion').checked = p ? p.dataset.fundicion === '1' : true;
-    $('piezaError').textContent = '';
-    dlgP.showModal();
-  }
-  $('btnNuevaPieza').onclick = () => abrir(null);
-  document.querySelectorAll('.btnEditar').forEach(b => b.addEventListener('click', () => abrir(b.closest('.inv-pieza'))));
-  $('piezaCancelar').onclick = () => dlgP.close();
-  $('formPieza').addEventListener('submit', async e => {
-    e.preventDefault();
-    const r = await invPost('/inventario/fundicion/pieza', {
-      id: editando ? editando.dataset.id : null, nombre: $('piezaNombre').value,
-      medida: $('piezaMedida').value, nota: $('piezaNota').value, pasa_fundicion: $('piezaFundicion').checked,
-    });
-    if (r.ok) location.reload(); else $('piezaError').textContent = r.error;
-  });
 })();
 </script>
 {% endblock %}
