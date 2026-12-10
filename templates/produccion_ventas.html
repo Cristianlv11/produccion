@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <a class="v-migas" href="/panel">&larr; Órdenes</a>
+  <div class="v-titulo">
+    <div>
+      <h1>🧾 Ventas por programar</h1>
+      <p class="inv-sub">Ventas que Lina confirmó con el cliente, primero las de prioridad alta. «Crear orden» la vuelve orden de producción; al cerrarla, a Lina le llega el aviso para el despacho.</p>
+    </div>
+  </div>
+  {% include "_produccion_abajo.html" %}
+  {% if not ventas %}<div class="vacio">No hay ventas esperando orden de producción.</div>{% endif %}
+  <div class="inv-lista" style="grid-template-columns:1fr">
+    {% for v in ventas %}
+    <div class="inv-mat p-venta">
+      <div>
+        <div class="inv-mat-top" style="justify-content:flex-start"><span class="chip {{ {'alta':'rojo','media':'ambar','baja':'gris'}[v.prioridad] }}">{{ PRIORIDADES[v.prioridad] }}</span><span>Venta {{ v.numero }}</span></div>
+        <div class="inv-mat-nombre">{{ v.cantidad }} × {{ v.maquina }}</div>
+        <div style="color:var(--inv-gris)">{{ v.cliente }}{% if v.municipio %} ({{ v.municipio }}){% endif %} · {{ v.descripcion }}</div>
+        {% if v.entrega %}<div style="margin-top:4px">Entrega comprometida: <b style="color:{{ 'var(--inv-rojo)' if v.atrasada else 'inherit' }}">{{ v.entrega }}{% if v.atrasada %} (atrasada){% endif %}</b></div>{% endif %}
+      </div>
+      <button type="button" class="inv-btn primario" onclick="crearOrdenVenta({{ v.linea_id }}, this)">➕ Crear orden</button>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+<script>
+async function crearOrdenVenta(linea, boton) {
+  boton.disabled = true;
+  const r = await fetch('/ventas/linea/' + linea + '/orden', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) { avisarDespues('✓ Orden creada'); location.reload(); }
+  else { avisar(j.detail || 'No se pudo crear la orden'); boton.disabled = false; }
+}
+</script>
+{% endblock %}

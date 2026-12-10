@@ -1,3 +1,4 @@
+import re
 from typing import List
 from urllib.parse import quote
 
@@ -166,174 +167,196 @@ def home(request: Request):
     })
 
 
-# ================= PANEL =================
+# ================= PANEL (Producción por niveles) =================
+# /panel = inicio con las órdenes abiertas en tarjetas; cada orden tiene su página (/panel/orden/N) con sus
+# actividades; crear orden, ventas por programar y cerradas van aparte. Así Paula no recorre una página con todo.
+
+def _resumen_ordenes(c, estado_abierta=True, orden_id=None):
+    """Órdenes con su avance, prioridad de venta, pedido de materiales y si son para stock (sin las actividades)."""
+    from database import asegurar_stock_ordenes
+    asegurar_stock_ordenes(c)
+    filtro = "o.id = %s" if orden_id else ("o.estado <> 'CERRADA'" if estado_abierta else "o.estado = 'CERRADA'")
+    c.execute(f"""
+        SELECT o.id, m.nombre, o.cantidad, o.estado, o.cerrado_en, o.nota, o.para_stock, o.stock_sumado,
+               COALESCE(SUM(oa.cantidad_realizada), 0), COALESCE(SUM(oa.cantidad_total), 0), o.maquina_id
+        FROM ordenes o JOIN maquinas m ON m.id = o.maquina_id
+        LEFT JOIN orden_actividades oa ON oa.orden_id = o.id
+        WHERE {filtro}
+        GROUP BY o.id, m.nombre
+        ORDER BY o.id DESC
+        {"" if estado_abierta or orden_id else "LIMIT 60"}
+    """, (orden_id,) if orden_id else ())
+    filas = c.fetchall()
+    from routers.pedidos import resumen_pedidos
+    pedidos = resumen_pedidos(c)
+    from routers.ventas import prioridad_ordenes
+    prioridades = prioridad_ordenes(c)
+    c.execute("SELECT DISTINCT l.maquina_id FROM recetas_lineas l")
+    con_receta = {r[0] for r in c.fetchall()}
+    ordenes = []
+    for o in filas:
+        cerrado = o[4]
+        ordenes.append({
+            "id": o[0], "producto": o[1], "cantidad": o[2], "estado": o[3],
+            "cerrado_en": cerrado.strftime("%d/%m/%Y %I:%M %p").lower() if hasattr(cerrado, "strftime") else (cerrado or ""),
+            "nota": o[5] or "", "para_stock": bool(o[6]), "stock_sumado": o[7] or 0,
+            "porcentaje": round(float(o[8]) / float(o[9]) * 100, 1) if o[9] else 0,
+            "pedido": pedidos.get(o[0]), "prioridad": prioridades.get(o[0]), "con_receta": o[10] in con_receta,
+        })
+    rango = {"alta": 0, "media": 1, "baja": 2}
+    if estado_abierta:
+        ordenes.sort(key=lambda x: (rango.get(x["prioridad"], 3), -x["id"]))
+    return ordenes
+
+
+def _contexto(request, vista, **extra):
+    from routers.ventas import PRIORIDADES
+    return {"request": request, "vista": vista, "PRIORIDADES": PRIORIDADES, **extra}
+
 
 @router.get("/panel", response_class=HTMLResponse)
 def panel(request: Request):
-
     if not require_admin(request):
         return RedirectResponse("/admin", 303)
-
     conn = db()
     c = conn.cursor()
-    sincronizar_actividades_ordenes_abiertas(c)
-    conn.commit()
+    try:
+        sincronizar_actividades_ordenes_abiertas(c)
+        conn.commit()
+        abiertas = _resumen_ordenes(c)
+        from routers.ventas import ventas_por_programar
+        por_programar = ventas_por_programar(c)
+    finally:
+        conn.close()
+    return request.app.state.templates.TemplateResponse(request=request, name="produccion_inicio.html", context=_contexto(
+        request, "inicio", ordenes=abiertas, por_programar=len(por_programar),
+        atrasadas=sum(1 for v in por_programar if v.get("atrasada")),
+        sin_materiales=sum(1 for o in abiertas if o["con_receta"] and not o["pedido"])))
 
-    c.execute("SELECT id, nombre FROM maquinas")
-    maquinas = c.fetchall()
 
-    from database import asegurar_stock_ordenes
-    asegurar_stock_ordenes(c)
-    c.execute("""
-        SELECT o.id, m.nombre, o.cantidad, o.estado, o.cerrado_en, o.nota, o.para_stock, o.stock_sumado
-        FROM ordenes o
-        JOIN maquinas m ON m.id = o.maquina_id
-        ORDER BY o.id DESC
-    """)
-    ordenes_sql = c.fetchall()
+@router.get("/panel/cerradas", response_class=HTMLResponse)
+def panel_cerradas(request: Request):
+    if not require_admin(request):
+        return RedirectResponse("/admin", 303)
+    conn = db()
+    try:
+        cerradas = _resumen_ordenes(conn.cursor(), estado_abierta=False)
+    finally:
+        conn.close()
+    return request.app.state.templates.TemplateResponse(request=request, name="produccion_lista.html",
+                                                        context=_contexto(request, "cerradas", ordenes=cerradas))
 
-    # Actividades que no aplican a cada orden (se pueden volver a incluir)
-    omitidas_por_orden = {}
-    c.execute("""
-        SELECT om.orden_id, a.id, a.nombre, p.nombre
-        FROM orden_actividades_omitidas om
-        JOIN actividades a ON a.id = om.actividad_id
-        JOIN procesos p ON p.id = a.proceso_id
-        ORDER BY p.id, a.id
-    """)
-    for orden_id, act_id, act, pr in c.fetchall():
-        omitidas_por_orden.setdefault(orden_id, []).append({"id": act_id, "nombre": act, "proceso": pr})
 
-    # Pedidos de material al almacén y productos con receta (para el botón «Pedir materiales»)
-    from routers.pedidos import resumen_pedidos
-    pedidos = resumen_pedidos(c)
-    from routers.ventas import PRIORIDADES, prioridad_ordenes
-    prioridades = prioridad_ordenes(c)
-    c.execute("SELECT DISTINCT m.nombre FROM recetas_lineas l JOIN maquinas m ON m.id = l.maquina_id")
-    con_receta = {r[0] for r in c.fetchall()}
+@router.get("/panel/ventas", response_class=HTMLResponse)
+def panel_ventas(request: Request):
+    if not require_admin(request):
+        return RedirectResponse("/admin", 303)
+    conn = db()
+    try:
+        from routers.ventas import ventas_por_programar
+        por_programar = ventas_por_programar(conn.cursor())
+    finally:
+        conn.close()
+    return request.app.state.templates.TemplateResponse(request=request, name="produccion_ventas.html",
+                                                        context=_contexto(request, "ventas", ventas=por_programar))
 
-    ordenes = []
 
-    for o in ordenes_sql:
-        oid = o[0]
+@router.get("/panel/nueva", response_class=HTMLResponse)
+def panel_nueva(request: Request):
+    if not require_admin(request):
+        return RedirectResponse("/admin", 303)
+    conn = db()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT id, nombre FROM maquinas ORDER BY nombre")
+        maquinas = c.fetchall()
+    finally:
+        conn.close()
+    return request.app.state.templates.TemplateResponse(request=request, name="produccion_nueva.html",
+                                                        context=_contexto(request, "nueva", maquinas=maquinas))
 
+
+@router.get("/panel/orden/{orden_id}", response_class=HTMLResponse)
+def panel_orden(orden_id: int, request: Request):
+    if not require_admin(request):
+        return RedirectResponse("/admin", 303)
+    conn = db()
+    c = conn.cursor()
+    try:
+        lista = _resumen_ordenes(c, orden_id=orden_id)
+        if not lista:
+            return RedirectResponse("/panel", 303)
+        o = lista[0]
         c.execute("""
-            SELECT SUM(cantidad_realizada), SUM(cantidad_total)
-            FROM orden_actividades
-            WHERE orden_id = %s
-        """, (oid,))
-
-        row_pct = c.fetchone()
-
-        if row_pct and row_pct[1] and row_pct[1] > 0:
-            porcentaje_general = round((row_pct[0] / row_pct[1]) * 100, 2)
-        else:
-            porcentaje_general = 0
-
-        c.execute("""
-            SELECT
-                p.nombre,
-                a.nombre,
-                oa.cantidad_realizada,
-                oa.cantidad_total,
-                a.id
-            FROM orden_actividades oa
-            JOIN actividades a ON a.id = oa.actividad_id
-            JOIN procesos p ON p.id = a.proceso_id
-            WHERE oa.orden_id = %s
-            ORDER BY p.id
-        """, (oid,))
-        acts = c.fetchall()
-
+            SELECT p.nombre, a.nombre, oa.cantidad_realizada, oa.cantidad_total, a.id
+            FROM orden_actividades oa JOIN actividades a ON a.id = oa.actividad_id JOIN procesos p ON p.id = a.proceso_id
+            WHERE oa.orden_id = %s ORDER BY p.id, a.id
+        """, (orden_id,))
         procesos = {}
-        for pr, act, real, total, act_id in acts:
-            if pr not in procesos:
-                procesos[pr] = []
-            pct = int((real/total)*100) if total else 0
-            procesos[pr].append({
-                "id": act_id,
-                "nombre": act,
-                "realizada": real,
-                "total": total,
-                "porcentaje": pct
-            })
-
-        ordenes.append({
-            "id": oid,
-            "producto": o[1],
-            "cantidad": o[2],
-            "estado": o[3],
-            "porcentaje": porcentaje_general,
-            "cerrado_en": o[4],
-            "nota": o[5] or "",
-            "para_stock": bool(o[6]),
-            "stock_sumado": o[7] or 0,
-            "omitidas": omitidas_por_orden.get(oid, []),
-            "pedido": pedidos.get(oid),
-            "prioridad": prioridades.get(oid),
-            "con_receta": o[1] in con_receta,
-            "procesos": [
-                {"nombre": k, "actividades": v}
-                for k, v in procesos.items()
-            ]
-        })
-
-    from routers.ventas import ventas_por_programar
-    por_programar = ventas_por_programar(c)
-    conn.close()
-    # Abiertas primero y, entre ellas, las de ventas con prioridad alta; el resto sigue de la más nueva a la más vieja
-    rango = {"alta": 0, "media": 1, "baja": 2}
-    ordenes.sort(key=lambda o: (o["estado"] == "CERRADA", rango.get(o["prioridad"], 1) if o["estado"] != "CERRADA" else 0))
-
-    return request.app.state.templates.TemplateResponse(
-        request=request, name="panel.html", context={
-        "request": request,
-        "maquinas": maquinas,
-        "ordenes": ordenes,
-        "ventas_por_programar": por_programar,
-        "PRIORIDADES": PRIORIDADES
-    })
+        for pr, act, real, total, act_id in c.fetchall():
+            procesos.setdefault(pr, []).append({"id": act_id, "nombre": act, "realizada": real or 0, "total": total or 0})
+        # Los procesos suelen llevar el nombre de la máquina ("Pintura Despulpadora 2.5"): se quita para que se lea mejor
+        corto = lambda k: re.sub(re.escape(o["producto"]), "", k, flags=re.I).strip(" ·-") or k
+        o["procesos"] = [{"nombre": corto(k), "actividades": v, "hechas": sum(a["realizada"] for a in v), "total": sum(a["total"] for a in v)}
+                         for k, v in procesos.items()]
+        c.execute("""
+            SELECT a.id, a.nombre, p.nombre FROM orden_actividades_omitidas om
+            JOIN actividades a ON a.id = om.actividad_id JOIN procesos p ON p.id = a.proceso_id
+            WHERE om.orden_id = %s ORDER BY p.id, a.id
+        """, (orden_id,))
+        o["omitidas"] = [{"id": r[0], "nombre": r[1], "proceso": r[2]} for r in c.fetchall()]
+    finally:
+        conn.close()
+    return request.app.state.templates.TemplateResponse(request=request, name="produccion_orden.html",
+                                                        context=_contexto(request, "orden", o=o))
 
 
-# ================= CERRAR ORDEN =================
-
-@router.get("/cerrar/{orden_id}")
-def cerrar_orden(orden_id: int, request: Request):
-
-    if not require_admin(request):
-        return RedirectResponse("/admin", 303)
-
-    conn = db()
-    c = conn.cursor()
-
-    c.execute("""
-        UPDATE orden_actividades
-        SET cantidad_realizada = cantidad_total
-        WHERE orden_id=%s
-    """, (orden_id,))
-
-    c.execute("""
-        UPDATE ordenes
-        SET estado='CERRADA',
-            cerrado_en=%s
-        WHERE id=%s
-    """, (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), orden_id))
+def _cerrar_orden(c, orden_id):
+    c.execute("UPDATE orden_actividades SET cantidad_realizada = cantidad_total WHERE orden_id=%s", (orden_id,))
+    c.execute("UPDATE ordenes SET estado='CERRADA', porcentaje=100, cerrado_en=%s WHERE id=%s",
+              (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), orden_id))
     # Si era para stock, lo que faltaba pasa a Terminados en planta
     from routers.terminados import sincronizar_stock
     sincronizar_stock(c, orden_id)
 
-    conn.commit()
-    # Si la orden era de una venta y con esto quedó lista, se le avisa a ventas para el despacho
-    from routers.ventas import avisar_orden_cerrada
-    avisar_orden_cerrada(c, orden_id)
-    conn.close()
 
-    return RedirectResponse("/panel", 303)
+@router.post("/panel/orden/{orden_id}/cerrar")
+def cerrar_orden_panel(orden_id: int, request: Request):
+    if not require_admin(request):
+        return JSONResponse({"detail": "No autorizado"}, status_code=403)
+    conn = db()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT estado FROM ordenes WHERE id = %s", (orden_id,))
+        f = c.fetchone()
+        if not f:
+            return JSONResponse({"detail": "No se encontró la orden"}, status_code=404)
+        if f[0] != "CERRADA":
+            _cerrar_orden(c, orden_id)
+            conn.commit()
+            # Si la orden era de una venta y con esto quedó lista, se le avisa a ventas para el despacho
+            from routers.ventas import avisar_orden_cerrada
+            avisar_orden_cerrada(c, orden_id)
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+# ================= CERRAR ORDEN (enlace viejo) =================
+
+@router.get("/cerrar/{orden_id}")
+def cerrar_orden(orden_id: int, request: Request):
+    """Enlace de la versión anterior del panel: ya no cierra sin preguntar, lleva a la página de la orden."""
+    if not require_admin(request):
+        return RedirectResponse("/admin", 303)
+    return RedirectResponse(f"/panel/orden/{orden_id}", 303)
 
 # ================= ELIMINAR ORDEN =================
 
 @router.post("/eliminar/{id}")
-def eliminar(id: int):
+def eliminar(id: int, request: Request):
+    if not require_admin(request):
+        return RedirectResponse("/admin", 303)
 
     conn = db()
     c = conn.cursor()
@@ -344,7 +367,7 @@ def eliminar(id: int):
     conn.commit()
     conn.close()
 
-    return RedirectResponse("/panel", 303)
+    return RedirectResponse("/panel/cerradas", 303)
 
 
 @router.post("/crear_orden_web")
@@ -359,15 +382,17 @@ def crear_orden_web(request: Request, cantidad: int = Form(...), maquina: int = 
     try:
         # La nota distingue órdenes del mismo producto (p. ej. "Exportación"); se ve en la app de cortes.
         # Con «elegir», solo van las actividades marcadas (las que faltan); el resto queda «no aplica».
-        crear_orden(c, maquina, cantidad, nota, incluir if elegir else None, para_stock=True if para_stock else None)
+        if cantidad <= 0:
+            raise HTTPException(status_code=400, detail="La cantidad debe ser mayor que cero")
+        nueva = crear_orden(c, maquina, cantidad, nota, incluir if elegir else None, para_stock=True if para_stock else None)
         conn.commit()
     except HTTPException as e:
         conn.rollback()
-        return RedirectResponse(f"/panel?error={quote(str(e.detail))}", 303)
+        return RedirectResponse(f"/panel/nueva?error={quote(str(e.detail))}", 303)
     finally:
         conn.close()
 
-    return RedirectResponse("/panel", 303)
+    return RedirectResponse(f"/panel/orden/{nueva}?creada=1", 303)
 
 
 @router.get("/panel/actividades_producto/{maquina_id}")

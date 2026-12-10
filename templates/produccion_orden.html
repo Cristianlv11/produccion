@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <a class="v-migas" href="{{ '/panel/cerradas' if o.estado == 'CERRADA' else '/panel' }}">&larr; {{ 'Cerradas' if o.estado == 'CERRADA' else 'Órdenes' }}</a>
+  <div class="v-titulo">
+    <div>
+      <h1>Orden {{ o.id }} · {{ o.producto }}</h1>
+      <p class="inv-sub">{{ o.cantidad }} und{% if o.nota %} · {{ o.nota }}{% endif %}{% if o.estado == 'CERRADA' %} · cerrada {{ o.cerrado_en }}{% endif %}</p>
+    </div>
+  </div>
+  {% include "_produccion_abajo.html" %}
+
+  {% if request.query_params.get("creada") %}<div class="c-aviso ok">✓ Orden creada. Ya aparece en la app para registrar.</div>{% endif %}
+
+  <div class="v-paso">
+    <div class="p-chips" style="margin-bottom:10px">
+      {% if o.estado == 'CERRADA' %}<span class="chip verde">Cerrada</span>{% else %}<span class="chip ambar">Abierta</span>{% endif %}
+      {% if o.prioridad %}<span class="chip {{ {'alta':'rojo','media':'ambar','baja':'gris'}[o.prioridad] }}">Venta · {{ PRIORIDADES[o.prioridad] }}</span>{% endif %}
+      {% if o.para_stock %}<span class="chip azul">📦 Para stock · {{ o.stock_sumado }} de {{ o.cantidad }} en Terminados</span>{% endif %}
+    </div>
+    {% if o.estado != 'CERRADA' %}
+    <div class="p-barra" aria-hidden="true"><i style="width:{{ o.porcentaje }}%"></i></div>
+    <div class="p-avance" style="margin-top:6px"><span>{{ '%.0f'|format(o.porcentaje) }} % hecho</span></div>
+    {% endif %}
+    <div class="inv-acciones" style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px">
+      {% if o.pedido %}
+      <a class="inv-btn" href="/inventario/pedidos/{{ o.pedido.id }}">📦 Materiales: {% if o.pedido.completas >= o.pedido.lineas %}entregados ✓{% else %}{{ o.pedido.completas }}/{{ o.pedido.lineas }} entregados{% endif %}</a>
+      {% elif o.estado != 'CERRADA' and o.con_receta %}
+      <button type="button" class="inv-btn" onclick="pedirMateriales(this)">📦 Pedir materiales al almacén</button>
+      {% endif %}
+      {% if o.estado != 'CERRADA' %}
+      <button type="button" class="inv-btn primario" onclick="cerrarOrden(this)">✅ Cerrar orden</button>
+      {% elif request.session.get("role") == "admin" %}
+      <form action="/eliminar/{{ o.id }}" method="POST" id="formEliminar" style="margin:0">
+        <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+        <button type="submit" class="inv-btn" style="color:var(--inv-rojo)">Eliminar orden</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="v-seccion">Actividades por proceso</div>
+  {% if not o.procesos %}<div class="vacio">Esta orden no tiene actividades.</div>{% endif %}
+  {% for p in o.procesos %}
+  <details class="p-proc" {% if o.procesos|length == 1 %}open{% endif %}>
+    <summary>
+      <b>{{ p.nombre }}</b><span class="cuenta">{{ p.hechas }} / {{ p.total }}</span>
+      <div class="p-barra" aria-hidden="true"><i style="width:{{ (p.hechas / p.total * 100) if p.total else 0 }}%"></i></div>
+    </summary>
+    {% for a in p.actividades %}
+    <div class="p-act {{ 'lista' if a.total and a.realizada >= a.total else '' }}">
+      <span>{{ a.nombre }}</span>
+      <span><span class="n">{{ a.realizada }} / {{ a.total }}</span>
+        {% if o.estado != 'CERRADA' and not a.realizada %}<button type="button" title="Quitar de esta orden (no aplica)" onclick="cambiarActividad({{ a.id }}, 'quitar', this)">Quitar</button>{% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </details>
+  {% endfor %}
+
+  {% if o.omitidas %}
+  <div class="v-seccion">No aplican en esta orden · {{ o.omitidas|length }}</div>
+  <div class="p-omit">
+    {% for a in o.omitidas %}
+    <span>{{ a.proceso }} · {{ a.nombre }}
+      {% if o.estado != 'CERRADA' %}<button type="button" onclick="cambiarActividad({{ a.id }}, 'incluir', this)">Volver a incluir</button>{% endif %}
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<script>
+const ORDEN = {{ o.id }};
+async function cerrarOrden(boton) {
+  const extra = {{ ('\n\nEs para stock: lo que falte hasta ' ~ o.cantidad ~ ' pasa a Terminados en planta.')|tojson if o.para_stock else ('\n\nSi es de una venta y con esto queda lista, a Lina le llega el aviso para el despacho.')|tojson if o.prioridad else '""' }};
+  if (!await preguntar('¿Cerrar la orden ' + ORDEN + '? Todas sus actividades quedan como terminadas.' + extra, 'Sí, cerrar', 'No')) return;
+  boton.disabled = true;
+  const r = await fetch('/panel/orden/' + ORDEN + '/cerrar', {method: 'POST'});
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) { avisarDespues('✓ Orden ' + ORDEN + ' cerrada'); location.reload(); }
+  else { avisar(j.detail || 'No se pudo cerrar'); boton.disabled = false; }
+}
+async function pedirMateriales(boton) {
+  if (!await preguntar('¿Pedir al almacén los materiales de la orden ' + ORDEN + '? Se calculan con la receta del producto.', 'Sí, pedir', 'No')) return;
+  boton.disabled = true;
+  const csrf = document.querySelector('input[name=csrf_token]')?.value || '';
+  const r = await fetch('/inventario/pedidos/crear', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf}, body: JSON.stringify({orden_id: ORDEN})});
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) location.href = '/inventario/pedidos/' + j.id; else { avisar(j.detail || 'No se pudo crear el pedido'); boton.disabled = false; }
+}
+async function cambiarActividad(actividad, accion, boton) {
+  if (accion === 'quitar' && !await preguntar('¿Quitar esta actividad de la orden? Queda como «no aplica» y se puede volver a incluir.', 'Sí, quitar', 'No')) return;
+  boton.disabled = true;
+  const r = await fetch(`/orden/${ORDEN}/actividad/${actividad}/${accion}`, {method: 'POST'});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { avisar(j.detail || 'No se pudo cambiar'); boton.disabled = false; return; }
+  avisarDespues(accion === 'quitar' ? '✓ Actividad quitada de la orden' : '✓ Actividad incluida de nuevo');
+  location.reload();
+}
+document.getElementById('formEliminar')?.addEventListener('submit', async (e) => {
+  if (e.target.dataset.ok) return;
+  e.preventDefault();
+  if (await preguntar('¿Eliminar la orden ' + ORDEN + ' con sus actividades? No se puede deshacer.', 'Sí, eliminar', 'No')) {
+    e.target.dataset.ok = '1'; e.target.submit();
+  }
+});
+</script>
+{% endblock %}

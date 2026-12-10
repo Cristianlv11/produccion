@@ -1,0 +1,17 @@
+{# Tarjeta de una orden (inicio y cerradas): lleva a su página #}
+<a class="inv-mat p-orden" href="/panel/orden/{{ o.id }}">
+  <div class="inv-mat-top"><span class="cod">Orden {{ o.id }}</span><span>{{ o.cantidad }} und{% if o.estado == 'CERRADA' and o.cerrado_en %} · cerrada {{ o.cerrado_en }}{% endif %}</span></div>
+  <div class="inv-mat-nombre">{{ o.producto }}{% if o.nota %} <small style="font-weight:600;color:var(--inv-gris)">· {{ o.nota }}</small>{% endif %}</div>
+  {% if o.estado != 'CERRADA' %}
+  <div class="p-barra" aria-hidden="true"><i style="width:{{ o.porcentaje }}%"></i></div>
+  <div class="p-avance"><span>{{ '%.0f'|format(o.porcentaje) }} % hecho</span>
+    {% if o.pedido %}<small>Materiales {{ 'entregados ✓' if o.pedido.completas >= o.pedido.lineas else o.pedido.completas ~ '/' ~ o.pedido.lineas }}</small>
+    {% elif o.con_receta %}<small style="color:var(--inv-ambar)">Sin pedir materiales</small>{% endif %}</div>
+  {% endif %}
+  {% if o.prioridad or o.para_stock %}
+  <div class="p-chips">
+    {% if o.prioridad %}<span class="chip {{ {'alta':'rojo','media':'ambar','baja':'gris'}[o.prioridad] }}">Venta · {{ PRIORIDADES[o.prioridad] }}</span>{% endif %}
+    {% if o.para_stock %}<span class="chip azul">📦 Para stock{% if o.stock_sumado %} · {{ o.stock_sumado }} en Terminados{% endif %}</span>{% endif %}
+  </div>
+  {% endif %}
+</a>

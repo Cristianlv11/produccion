@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <div class="v-titulo">
+    <div>
+      <h1>🏭 Producción</h1>
+      <p class="inv-sub">Las órdenes abiertas, primero las de ventas por prioridad. Toque una para ver sus actividades.</p>
+    </div>
+  </div>
+
+  {% include "_produccion_abajo.html" %}
+
+  {% if request.query_params.get("sync") is not none %}
+  <div class="c-aviso ok">✓ {{ request.query_params.get("sync") }} actividad(es) nueva(s) agregada(s) a las órdenes abiertas</div>
+  {% endif %}
+
+  <div class="v-grandes">
+    <a class="v-grande" href="/panel/nueva">
+      <span class="ico">➕</span>
+      <span><b>Crear orden</b><small>De un producto, para una venta o para stock</small></span>
+    </a>
+    <a class="v-grande claro" href="/panel/ventas">
+      <span class="ico">🧾</span>
+      <span><b>Ventas por programar</b><small>{% if por_programar %}{{ por_programar }} venta{{ 's' if por_programar != 1 }} de Lina sin orden{% if atrasadas %} · {{ atrasadas }} atrasada{{ 's' if atrasadas != 1 }}{% endif %}{% else %}No hay ventas esperando orden{% endif %}</small></span>
+    </a>
+  </div>
+
+  {% if sin_materiales %}
+  <div class="v-seccion">Pendiente</div>
+  <div class="v-pend">
+    <a href="#ordenes" class="ojo"><span><b>Órdenes sin pedir materiales</b><small>Tienen receta: entre a la orden y toque «Pedir materiales al almacén»</small></span><span class="n">{{ sin_materiales }}</span></a>
+  </div>
+  {% endif %}
+
+  <div class="v-seccion" id="ordenes">Órdenes abiertas · {{ ordenes|length }}</div>
+  {% if not ordenes %}<div class="vacio">No hay órdenes abiertas. Cree una con «Crear orden» o desde «Ventas por programar».</div>{% endif %}
+  <div class="inv-lista">
+    {% for o in ordenes %}{% include "_produccion_tarjeta.html" %}{% endfor %}
+  </div>
+
+  <div class="v-seccion">Más</div>
+  <div class="v-mas">
+    <a href="/panel/cerradas">✅ Órdenes cerradas</a>
+    <a href="/terminados">🏭 Terminados en planta</a>
+    <a href="/produccion_en_proceso">⚙️ Producto en proceso</a>
+    <a href="/sincronizar_ordenes_abiertas" title="Agrega a las órdenes abiertas las actividades creadas después de abrirlas">🔄 Agregar actividades nuevas a las órdenes</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <a class="v-migas" href="/panel">&larr; Órdenes</a>
+  <div class="v-titulo">
+    <div>
+      <h1>✅ Órdenes cerradas</h1>
+      <p class="inv-sub">Las últimas 60, de la más nueva a la más vieja.</p>
+    </div>
+  </div>
+  {% include "_produccion_abajo.html" %}
+  {% if not ordenes %}<div class="vacio">Todavía no hay órdenes cerradas.</div>{% endif %}
+  <div class="inv-lista">
+    {% for o in ordenes %}{% include "_produccion_tarjeta.html" %}{% endfor %}
+  </div>
+</div>
+{% endblock %}

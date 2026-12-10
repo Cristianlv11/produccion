@@ -1,0 +1,9 @@
+{# Producción por niveles: Inicio (órdenes abiertas) → cada orden. En el celular/tablet la barra lleva a lo de todos los días. #}
+<link rel="stylesheet" href="/static/inventario.css?v=20261210d">
+<script src="/static/paneles.js?v=20261210c"></script>
+<nav class="inv-abajo" aria-label="Secciones de producción">
+  {% for clave, href, ico, texto in [("inicio", "/panel", "🏠", "Órdenes"), ("nueva", "/panel/nueva", "➕", "Nueva orden"),
+                                     ("ventas", "/panel/ventas", "🧾", "Por programar"), ("cerradas", "/panel/cerradas", "✅", "Cerradas")] %}
+  <a href="{{ href }}" {% if vista == clave %}class="activo" aria-current="page"{% endif %}><span>{{ ico }}</span>{{ texto }}</a>
+  {% endfor %}
+</nav>

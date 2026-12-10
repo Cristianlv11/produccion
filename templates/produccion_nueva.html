@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv">
+  <a class="v-migas" href="/panel">&larr; Órdenes</a>
+  <div class="v-titulo">
+    <div>
+      <h1>➕ Crear orden</h1>
+      <p class="inv-sub">Las órdenes de las ventas de Lina se crean desde «Por programar». Aquí van las demás: para stock, exportación, reposición…</p>
+    </div>
+  </div>
+  {% include "_produccion_abajo.html" %}
+
+  {% if request.query_params.get("error") %}<div class="c-aviso mal">{{ request.query_params.get("error") }}</div>{% endif %}
+
+  <form action="/crear_orden_web" method="post" id="formOrden" class="v-forma">
+    <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+    <div class="v-paso">
+      <h2><span class="num">1</span> Qué y cuántas</h2>
+      <div class="rejilla">
+        <label class="campo">Producto
+          <select name="maquina" id="selMaquina" required>
+            <option value="">Elegir producto…</option>
+            {% for m in maquinas %}<option value="{{ m[0] }}">{{ m[1] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="campo">Cantidad
+          <input name="cantidad" type="number" min="1" inputmode="numeric" required>
+        </label>
+      </div>
+      <label class="campo" style="margin-top:10px">Nota (opcional)
+        <input name="nota" type="text" maxlength="80" placeholder="Exportación, cliente, lote…">
+      </label>
+    </div>
+
+    <div class="v-paso">
+      <h2><span class="num">2</span> ¿Es para stock?</h2>
+      <label style="display:flex; gap:12px; align-items:flex-start; font-weight:700; cursor:pointer">
+        <input type="checkbox" name="para_stock" value="1" style="width:24px;height:24px;margin-top:2px">
+        <span>📦 Para stock (almacén)<small style="display:block;font-weight:400;color:var(--inv-gris)">Sin venta. Lo que se vaya empacando pasa solo a Terminados en planta, y al cerrar entra lo que falte.</small></span>
+      </label>
+    </div>
+
+    <div class="v-paso" id="bloqueActividades" hidden>
+      <h2><span class="num">3</span> Actividades</h2>
+      <label style="display:flex; gap:12px; align-items:center; font-weight:700; cursor:pointer">
+        <input type="checkbox" name="elegir" value="1" id="chkElegir" style="width:24px;height:24px">
+        Solo algunas actividades (la máquina ya va adelantada)
+      </label>
+      <div id="listaActividades" hidden>
+        <p style="color:var(--inv-gris); margin:10px 0">Deje marcadas solo las actividades que <b>faltan</b>. Las desmarcadas quedan como «no aplica» en esta orden y no cuentan en su avance.</p>
+        <div id="gruposActividades" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:14px;"></div>
+      </div>
+    </div>
+
+    <div class="v-pie">
+      <a class="inv-btn suave" href="/panel">Cancelar</a>
+      <button type="submit" class="inv-btn primario">Crear orden</button>
+    </div>
+  </form>
+</div>
+
+<script>
+(() => {
+  const sel = document.getElementById('selMaquina');
+  const bloque = document.getElementById('bloqueActividades');
+  const chk = document.getElementById('chkElegir');
+  const lista = document.getElementById('listaActividades');
+  const grupos = document.getElementById('gruposActividades');
+  const esc = (t) => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  async function cargar() {
+    grupos.innerHTML = '';
+    if (!sel.value) { bloque.hidden = true; return; }
+    const r = await fetch(`/panel/actividades_producto/${sel.value}`);
+    const acts = r.ok ? await r.json() : [];
+    if (!acts.length) { bloque.hidden = true; chk.checked = false; return; }
+    bloque.hidden = false;
+    const porProceso = {};
+    acts.forEach(a => (porProceso[a.proceso] = porProceso[a.proceso] || []).push(a));
+    for (const [proceso, lista_] of Object.entries(porProceso)) {
+      const caja = document.createElement('div');
+      caja.innerHTML = `<label style="display:flex; gap:8px; font-weight:700; margin-bottom:4px; min-height:36px; align-items:center"><input type="checkbox" class="chkProceso" checked> ${esc(proceso)}</label>` +
+        lista_.map(a => `<label style="display:flex; gap:8px; margin-left:22px; min-height:34px; align-items:center; color:var(--inv-gris);"><input type="checkbox" name="incluir" value="${a.id}" checked> ${esc(a.nombre)}</label>`).join('');
+      const chkP = caja.querySelector('.chkProceso');
+      const hijas = [...caja.querySelectorAll('input[name=incluir]')];
+      chkP.addEventListener('change', () => hijas.forEach(h => h.checked = chkP.checked));
+      hijas.forEach(h => h.addEventListener('change', () => {
+        const n = hijas.filter(x => x.checked).length;
+        chkP.checked = n === hijas.length; chkP.indeterminate = n > 0 && n < hijas.length;
+      }));
+      grupos.appendChild(caja);
+    }
+  }
+  sel.addEventListener('change', cargar);
+  chk.addEventListener('change', () => { lista.hidden = !chk.checked; });
+  document.getElementById('formOrden').addEventListener('submit', (e) => {
+    if (chk.checked && !grupos.querySelector('input[name=incluir]:checked')) {
+      e.preventDefault(); avisar('Marque al menos una actividad que falte.');
+    }
+  });
+})();
+</script>
+{% endblock %}
