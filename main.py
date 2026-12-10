@@ -6,7 +6,7 @@ from slowapi.errors import RateLimitExceeded
 from fastapi.templating import Jinja2Templates  # type: ignore
 from starlette.middleware.sessions import SessionMiddleware
 from fastapi.middleware.gzip import GZipMiddleware  # type: ignore
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from datetime import timedelta
 from fastapi.staticfiles import StaticFiles  # type: ignore
@@ -148,6 +148,12 @@ async def db_connection_leak_middleware(request: Request, call_next):
 @app.middleware("http")
 async def proteger_rutas_administrativas(request: Request, call_next):
     path = request.url.path
+    # Sesión que se renueva con el uso: la firma de la cookie cuenta desde la última vez que se guardó, así que una vez
+    # al día se vuelve a guardar (si no, vence contada desde el inicio de sesión aunque la persona siga trabajando)
+    if request.session.get("username"):
+        hoy = date.today().isoformat()
+        if request.session.get("renovada") != hoy:
+            request.session["renovada"] = hoy
     
     # Excepción para rutas públicas
     if ruta_publica(path):
@@ -240,7 +246,9 @@ app.add_middleware(
     secret_key=SECRET_KEY,
     https_only=False,
     same_site="lax",
-    max_age=86400  # 24 horas
+    # 30 días: la cookie se renueva con cada página que se abre, así que solo pide clave a quien lleve un mes sin entrar
+    # (antes eran 24 horas y a Lina, Kari y Paula les tocaba entrar otra vez cada mañana). Salir con «Salir» la borra.
+    max_age=int(os.getenv("SESSION_MAX_AGE", str(30 * 24 * 3600)))
 )
 app.add_middleware(GZipMiddleware, minimum_size=500)
 
