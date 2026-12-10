@@ -876,10 +876,34 @@ def anular_oc(request: Request, oc_id: int):
 @router.get("/compras/ordenes/{oc_id}/imprimir", response_class=HTMLResponse)
 def imprimir_oc(request: Request, oc_id: int):
     _permitido(request)
+    # http:// para que la app lo abra afuera, en Chrome (Railway lo pasa a https)
+    externo = str(request.base_url).replace("https://", "http://").rstrip("/") + f"/oc_pdf/{oc_id}?t={_firma_oc(oc_id)}"
+    return _hoja_oc(request, oc_id, externo)
+
+
+def _firma_oc(oc_id: int) -> str:
+    """Firma para abrir la hoja de una orden de compra fuera de la app (en Chrome) sin iniciar sesión."""
+    import hashlib
+    import hmac
+    import os
+    clave = (os.getenv("SECRET_KEY") or "sin-clave").encode()
+    return hmac.new(clave, f"oc:{oc_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+@router.get("/oc_pdf/{oc_id}", response_class=HTMLResponse)
+def oc_publica(request: Request, oc_id: int, t: str = ""):
+    """La misma hoja de la orden de compra, abierta en Chrome desde la app con un enlace firmado (solo esa orden)."""
+    import hmac
+    if not hmac.compare_digest(t, _firma_oc(oc_id)):
+        raise HTTPException(status_code=404, detail="Enlace no válido")
+    return _hoja_oc(request, oc_id, None)
+
+
+def _hoja_oc(request: Request, oc_id: int, enlace_externo):
     conn, c = _conn()
     oc = _oc(c, oc_id)
     conn.close()
-    return _plantilla(request, "compras_oc_imprimir.html", {"oc": oc})
+    return _plantilla(request, "compras_oc_imprimir.html", {"oc": oc, "enlace_externo": enlace_externo})
 
 
 # ===================== Factura electrónica (XML DIAN) =====================

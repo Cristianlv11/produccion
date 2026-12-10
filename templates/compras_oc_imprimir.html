@@ -50,6 +50,16 @@
   {% if oc.nota %}<p class="nota"><b>Nota:</b> {{ oc.nota }}</p>{% endif %}
   <div class="firma"><div>Compras · Total Agro</div><div>Recibido proveedor</div></div>
 </div>
-<button class="imprimir" onclick="window.print()">🖨️ Imprimir o guardar PDF</button>
+<button class="imprimir" id="btnImprimir" onclick="window.print()">🖨️ Imprimir o guardar PDF</button>
+{% if enlace_externo %}
+<script>
+  // En la app la vista web no puede imprimir: se abre la misma hoja en Chrome, donde sí se puede
+  if (window.InventarioApp) {
+    const b = document.getElementById('btnImprimir');
+    b.textContent = '🖨️ Abrir en Chrome para imprimir o guardar PDF';
+    b.onclick = () => { location.href = {{ enlace_externo|tojson }}; };
+  }
+</script>
+{% endif %}
 </body>
 </html>
