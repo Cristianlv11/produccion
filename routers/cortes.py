@@ -277,9 +277,23 @@ def ordenes_abiertas(supervisor=Depends(supervisor_android)):
         WHERE o.estado != 'CERRADA'
         ORDER BY o.id DESC
     """)
-    datos = [{"id": r[0], "etiqueta": etiqueta_orden(r[0], r[1], r[4]), "maquina": r[1] or "",
-              "nota": r[4] or "", "cantidad": r[2], "porcentaje": float(r[3])} for r in c.fetchall()]
+    filas = c.fetchall()
+    # Las órdenes que salen de ventas van primero, por la prioridad que pone ventas (alta, media, baja), y luego las demás.
+    # La etiqueta lleva la prioridad y el avance para que Paula encuentre en la ronda las de los pedidos de Lina.
+    from routers.ventas import prioridad_ordenes
+    prioridades = prioridad_ordenes(c)
     conn.close()
+    rango = {"alta": 0, "media": 1, "baja": 2}
+    filas.sort(key=lambda r: (rango.get(prioridades.get(r[0]), 3), -r[0]))
+    datos = []
+    for r in filas:
+        prio = prioridades.get(r[0])
+        etiqueta = etiqueta_orden(r[0], r[1], r[4])
+        if prio:
+            etiqueta = f"Prioridad {prio} · {etiqueta}"
+        etiqueta += f" · {float(r[3]):.0f} % hecho"
+        datos.append({"id": r[0], "etiqueta": etiqueta, "maquina": r[1] or "", "nota": r[4] or "", "cantidad": r[2],
+                      "porcentaje": float(r[3]), "prioridad": prio or ""})
     return datos
 
 
