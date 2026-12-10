@@ -91,8 +91,10 @@ RUTAS_PUBLICAS_EXACTAS = {
 
 RUTAS_PUBLICAS_PREFIJOS = (
     "/static/",
+    # Hojas con enlace firmado para imprimir en Chrome desde la app (cotización, remisión, orden de compra)
     "/cotizacion_pdf/",
-    "/oc_pdf/",  # hoja de una orden de compra con enlace firmado (para imprimir en Chrome desde la app)  # hoja de una cotización con enlace firmado (para imprimir en Chrome desde la app)
+    "/remision_pdf/",
+    "/oc_pdf/",
     "/procesos/",
     "/actividades/",
     "/supervisor/",  # API de la app en modo cortes: la protege el token Android de supervisión

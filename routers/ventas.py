@@ -152,6 +152,17 @@ def asegurar_schema_ventas(cursor):
             posicion INTEGER DEFAULT 0
         )""")
     cursor.execute("ALTER TABLE ventas_lineas ADD COLUMN IF NOT EXISTS armada BOOLEAN DEFAULT FALSE")
+    # Remisiones de mercancía (formato de Lina): se imprimen dos copias, una la firma el conductor y otra quien despacha
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS ventas_remisiones(
+            id SERIAL PRIMARY KEY,
+            cotizacion_id INTEGER REFERENCES ventas_cotizaciones(id) ON DELETE SET NULL,
+            fecha DATE NOT NULL DEFAULT CURRENT_DATE,
+            cliente TEXT, ciudad TEXT, lineas JSONB NOT NULL DEFAULT '[]',
+            conductor TEXT, conductor_cc TEXT, placa TEXT, conductor_cel TEXT,
+            despacha TEXT, despacha_cel TEXT,
+            creado_por TEXT, creado TIMESTAMP DEFAULT NOW()
+        )""")
     cursor.execute("SELECT COUNT(*) FROM ventas_productos")
     if not cursor.fetchone()[0]:
         cursor.execute("SELECT id, nombre FROM maquinas")
@@ -710,6 +721,119 @@ def _hoja_cotizacion(request: Request, cot_id: int, enlace_externo):
     meses = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
     fecha = f"{q['fecha'].day} DE {meses[q['fecha'].month - 1]} DE {q['fecha'].year}"
     return _plantilla(request, "ventas_imprimir.html", {"q": q, "empresa": EMPRESA, "fecha_larga": fecha, "enlace_externo": enlace_externo})
+
+
+# ===================== Remisiones =====================
+
+DESPACHA = {"despacha": "LINA RENDON", "despacha_cel": "323-575-6486"}
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def _remisiones(c, cot_id):
+    c.execute("""SELECT id, fecha, lineas, conductor, placa FROM ventas_remisiones WHERE cotizacion_id = %s ORDER BY id DESC""", (cot_id,))
+    return [{"id": r[0], "fecha": r[1].strftime("%d/%m/%Y"), "lineas": r[2] or [], "conductor": r[3] or "", "placa": r[4] or ""}
+            for r in c.fetchall()]
+
+
+@router.get("/ventas/cotizacion/{cot_id}/remision", response_class=HTMLResponse)
+def nueva_remision(request: Request, cot_id: int, copiar: int = 0):
+    """Formulario de la remisión de una venta: se llena con el cliente y las máquinas, y se corrige lo que salga distinto."""
+    _permitido(request)
+    conn, c = _conn()
+    q = _cotizacion(c, cot_id)
+    hechas = _remisiones(c, cot_id)
+    base = None
+    if copiar:
+        c.execute("""SELECT cliente, ciudad, lineas, conductor, conductor_cc, placa, conductor_cel, despacha, despacha_cel
+                     FROM ventas_remisiones WHERE id = %s AND cotizacion_id = %s""", (copiar, cot_id))
+        r = c.fetchone()
+        if r:
+            base = dict(zip(("cliente", "ciudad", "lineas", "conductor", "conductor_cc", "placa", "conductor_cel", "despacha", "despacha_cel"), r))
+    conn.close()
+    cl = q.get("cliente") or {}
+    ciudad = ", ".join(x for x in ((cl.get("municipio") or "").strip().title(), (cl.get("departamento") or "").strip().title()) if x)
+    rem = base or {"cliente": cl.get("nombre") or "", "ciudad": ciudad,
+                   "lineas": [{"descripcion": l["descripcion"], "cantidad": l["cantidad"]} for l in q["lineas"]],
+                   "conductor": "", "conductor_cc": "", "placa": "", "conductor_cel": "", **DESPACHA}
+    return _plantilla(request, "ventas_remision.html", {"q": q, "rem": rem, "hechas": hechas, "hoy": date.today().isoformat()})
+
+
+@router.post("/ventas/cotizacion/{cot_id}/remision")
+async def guardar_remision(request: Request, cot_id: int):
+    _permitido(request)
+    d = await request.json()
+    t = lambda k, n=80: (str(d.get(k) or "")).strip()[:n]  # noqa: E731
+    lineas = []
+    for l in d.get("lineas") or []:
+        desc = str(l.get("descripcion") or "").strip()[:200]
+        try:
+            cant = Decimal(str(l.get("cantidad") or "0").replace(",", "."))
+        except Exception:  # noqa: BLE001
+            cant = Decimal(0)
+        if desc and cant > 0:
+            lineas.append({"descripcion": desc, "cantidad": int(cant) if cant == int(cant) else float(cant)})
+    if not lineas:
+        raise HTTPException(status_code=400, detail="Escriba al menos una máquina con su cantidad")
+    if not t("cliente", 150):
+        raise HTTPException(status_code=400, detail="Escriba el cliente")
+    try:
+        fecha = date.fromisoformat(t("fecha", 10)) if t("fecha", 10) else date.today()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="La fecha no es válida")
+    conn, c = _conn()
+    c.execute("SELECT 1 FROM ventas_cotizaciones WHERE id = %s", (cot_id,))
+    if not c.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Venta no encontrada")
+    c.execute("""INSERT INTO ventas_remisiones (cotizacion_id, fecha, cliente, ciudad, lineas, conductor, conductor_cc, placa, conductor_cel,
+                 despacha, despacha_cel, creado_por) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+              (cot_id, fecha, t("cliente", 150), t("ciudad", 120), json.dumps(lineas, ensure_ascii=False), t("conductor"), t("conductor_cc", 30),
+               t("placa", 20).upper(), t("conductor_cel", 30), t("despacha") or DESPACHA["despacha"], t("despacha_cel", 30),
+               request.session.get("username")))
+    rid = c.fetchone()[0]
+    conn.commit()
+    conn.close()
+    return {"ok": True, "id": rid}
+
+
+def _firma_remision(rid: int) -> str:
+    import hashlib
+    import hmac
+    import os
+    clave = (os.getenv("SECRET_KEY") or "sin-clave").encode()
+    return hmac.new(clave, f"remision:{rid}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+@router.get("/remision_pdf/{rid}", response_class=HTMLResponse)
+def remision_publica(request: Request, rid: int, t: str = ""):
+    """La hoja de la remisión abierta en Chrome desde la app (la vista de la app no imprime)."""
+    import hmac
+    if not hmac.compare_digest(t, _firma_remision(rid)):
+        raise HTTPException(status_code=404, detail="Enlace no válido")
+    return _hoja_remision(request, rid, None)
+
+
+@router.get("/ventas/remision/{rid}/imprimir", response_class=HTMLResponse)
+def imprimir_remision(request: Request, rid: int):
+    _permitido(request)
+    externo = str(request.base_url).replace("https://", "http://").rstrip("/") + f"/remision_pdf/{rid}?t={_firma_remision(rid)}"
+    return _hoja_remision(request, rid, externo)
+
+
+def _hoja_remision(request: Request, rid: int, enlace_externo):
+    conn, c = _conn()
+    c.execute("""SELECT fecha, cliente, ciudad, lineas, conductor, conductor_cc, placa, conductor_cel, despacha, despacha_cel, cotizacion_id
+                 FROM ventas_remisiones WHERE id = %s""", (rid,))
+    r = c.fetchone()
+    conn.close()
+    if not r:
+        raise HTTPException(status_code=404, detail="Remisión no encontrada")
+    rem = dict(zip(("fecha", "cliente", "ciudad", "lineas", "conductor", "conductor_cc", "placa", "conductor_cel", "despacha",
+                    "despacha_cel", "cotizacion_id"), r))
+    f = rem["fecha"]
+    rem["fecha_larga"] = f"Dosquebradas, {f.day:02d} de {MESES[f.month - 1]} de {f.year}"
+    return request.app.state.templates.TemplateResponse(request=request, name="ventas_remision_imprimir.html",
+                                                        context={"request": request, "rem": rem, "enlace_externo": enlace_externo})
 
 
 # ===================== Producción =====================

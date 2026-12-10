@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set pedido = q.tipo == 'pedido' %}
+<style>
+  .rejilla.r-linea { grid-template-columns: 1fr 110px auto; align-items: end; margin-bottom: 6px; }
+  @media (max-width: 640px) { .rejilla.r-linea { grid-template-columns: 1fr auto; padding-bottom: 8px; border-bottom: 1px solid #eef2ea; }
+    .rejilla.r-linea label:first-child { grid-column: 1 / -1; } }
+</style>
+<div class="inv v-forma">
+  <a class="v-migas" href="/ventas/cotizacion/{{ q.id }}">&larr; {{ 'Pedido' if pedido else 'Venta' }} N.º {{ q.numero }}</a>
+  <div class="v-titulo">
+    <div>
+      <h1>🚚 Remisión de mercancía</h1>
+      <p class="inv-sub">Salen dos hojas: una la firma el conductor y la otra quien despacha. Corrija lo que salga distinto de la venta.</p>
+    </div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <section class="v-paso">
+    <h2><span class="num">1</span> Cliente</h2>
+    <div class="rejilla">
+      <label class="campo">Señores<input id="rCliente" value="{{ rem.cliente }}" maxlength="150"></label>
+      <label class="campo">Ciudad<input id="rCiudad" value="{{ rem.ciudad }}" placeholder="Ej.: Armenia, Quindío" maxlength="120"></label>
+      <label class="campo">Fecha<input id="rFecha" type="date" value="{{ hoy }}"></label>
+    </div>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">2</span> ¿Qué se despacha?</h2>
+    <div id="rLineas"></div>
+    <button type="button" class="inv-btn suave" id="btnLinea" style="margin-top:8px">＋ Otra línea</button>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">3</span> Conductor <small style="font-weight:400; color:var(--inv-gris)">(opcional: si lo deja vacío se llena a mano)</small></h2>
+    <div class="rejilla">
+      <label class="campo">Nombre<input id="rConductor" value="{{ rem.conductor }}" maxlength="80"></label>
+      <label class="campo">Cédula<input id="rCc" inputmode="numeric" value="{{ rem.conductor_cc }}" maxlength="30"></label>
+      <label class="campo">Placa<input id="rPlaca" value="{{ rem.placa }}" maxlength="20" style="text-transform:uppercase"></label>
+      <label class="campo">Celular<input id="rCel" inputmode="tel" value="{{ rem.conductor_cel }}" maxlength="30"></label>
+    </div>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">4</span> Despacha</h2>
+    <div class="rejilla">
+      <label class="campo">Nombre<input id="rDespacha" value="{{ rem.despacha }}" maxlength="80"></label>
+      <label class="campo">Celular<input id="rDespachaCel" value="{{ rem.despacha_cel }}" maxlength="30"></label>
+    </div>
+  </section>
+
+  <div class="v-pie">
+    <span class="error" id="rError"></span>
+    <a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}">Cancelar</a>
+    <button class="inv-btn primario" id="btnGuardar">🖨️ Guardar e imprimir</button>
+  </div>
+
+  {% if hechas %}
+  <section class="v-paso">
+    <h2>Remisiones ya hechas de esta venta</h2>
+    {% for h in hechas %}
+    <div class="fila" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:8px 0; border-bottom:1px solid #eef2ea">
+      <span style="flex:1; min-width:200px"><b>{{ h.fecha }}</b> · {% for l in h.lineas %}{{ l.cantidad }} {{ l.descripcion }}{{ ', ' if not loop.last }}{% endfor %}
+        {% if h.conductor or h.placa %}<small style="color:var(--inv-gris)"> · 🚚 {{ h.conductor }} {{ h.placa }}</small>{% endif %}</span>
+      <a class="inv-btn suave" href="/ventas/remision/{{ h.id }}/imprimir" target="_blank">🖨️ Ver / imprimir</a>
+      <a class="inv-btn suave" href="?copiar={{ h.id }}">Usar de base</a>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  function linea(desc, cant) {
+    const d = document.createElement('div');
+    d.className = 'rejilla r-linea';
+    d.innerHTML = '<label class="campo">Detalle<input class="rDesc" maxlength="200" value="' + esc(desc) + '"></label>' +
+      '<label class="campo">Cantidad<input class="rCant" inputmode="decimal" value="' + esc(cant) + '"></label>' +
+      '<button type="button" class="inv-btn suave" title="Quitar línea" style="min-height:44px">✕</button>';
+    d.querySelector('button').onclick = () => d.remove();
+    $('rLineas').appendChild(d);
+    return d;
+  }
+  {{ rem.lineas|tojson }}.forEach(l => linea(l.descripcion, l.cantidad));
+  if (!$('rLineas').children.length) linea('', 1);
+  $('btnLinea').onclick = () => linea('', 1).querySelector('.rDesc').focus();
+  $('btnGuardar').onclick = async () => {
+    $('rError').textContent = '';
+    const lineas = [...document.querySelectorAll('.r-linea')].map(d => ({ descripcion: d.querySelector('.rDesc').value, cantidad: d.querySelector('.rCant').value }));
+    const r = await invPost('/ventas/cotizacion/{{ q.id }}/remision', { cliente: $('rCliente').value, ciudad: $('rCiudad').value, fecha: $('rFecha').value,
+      lineas, conductor: $('rConductor').value, conductor_cc: $('rCc').value, placa: $('rPlaca').value, conductor_cel: $('rCel').value,
+      despacha: $('rDespacha').value, despacha_cel: $('rDespachaCel').value });
+    if (!r.ok) { $('rError').textContent = r.error; return; }
+    location.href = '/ventas/remision/' + r.datos.id + '/imprimir';
+  };
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remisión · {{ rem.cliente }}</title>
+<style>
+  /* Formato de remisión de Lina (FORMATO.docx): carta, dos copias — conductor y quien despacha */
+  @page { size: letter; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e5e7eb; font-family: "Times New Roman", Times, serif; color: #000; }
+  .pagina { position: relative; width: 8.5in; height: 11in; margin: 16px auto; background: #fff; overflow: hidden;
+            padding: 0.35in 1in 0 1.1in; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+  .cab { display: flex; align-items: flex-start; margin-left: -1.05in; }
+  .cab img { height: 0.72in; }
+  .cab .emp { flex: 1; text-align: center; font-family: Calibri, Arial, sans-serif; font-size: 10pt; padding-top: 6px; margin-right: 0.3in; }
+  .fecha { text-align: right; font-size: 12pt; margin-top: 0.38in; }
+  h1 { text-align: center; font-size: 22pt; font-weight: 700; margin: 0.5in 0 0.5in; letter-spacing: .2px; }
+  p { margin: 0; font-size: 11pt; }
+  .senores b { display: block; }
+  .tabla { width: 100%; border-collapse: collapse; margin-top: 0.27in; font-size: 13pt; }
+  .tabla th, .tabla td { border: 1px solid #000; padding: 3px 8px; text-align: center; }
+  .tabla th { font-weight: 700; }
+  .tabla td.cant, .tabla th.cant { width: 1.15in; }
+  .firmas { position: absolute; left: 1.1in; right: 1in; top: 8.82in; z-index: 2; display: flex; justify-content: space-between; font-size: 11pt; }
+  .firmas .izq { position: relative; }
+  .firmas .izq img { position: absolute; left: 0.05in; top: -0.72in; height: 0.8in; mix-blend-mode: multiply; }
+  .firmas .der { width: 2.15in; }
+  .firmas .linea { border-top: 1px solid #000; width: 1.75in; margin-bottom: 2px; }
+  .firmas .der div { line-height: 1.25; }
+  .correo { color: #0563c1; text-decoration: underline; font-family: Arial, sans-serif; }
+  .cordial { position: absolute; left: 1.1in; top: 7.88in; font-size: 11pt; }
+  .pie { z-index: 1; position: absolute; left: 0; right: 0; bottom: 0; height: 1.53in; background: url(/static/remision_pie.jpg) bottom center / 100% auto no-repeat; }
+  .pie .txt { position: absolute; left: 0; right: 0; bottom: 0.08in; text-align: center; font-family: Calibri, Arial, sans-serif; font-size: 7.5pt; color: #111; line-height: 1.25; }
+  .pie .pag { font-size: 9pt; margin-bottom: 4px; }
+  .imprimir { position: fixed; right: 16px; bottom: 16px; padding: 12px 18px; border-radius: 12px; border: 0; background: #2d6a2e; color: #fff;
+              font-weight: 700; font-size: 1rem; cursor: pointer; font-family: Arial, sans-serif; z-index: 5; }
+  @media print {
+    body { background: #fff; }
+    .pagina { margin: 0; box-shadow: none; page-break-after: always; break-after: page; }
+    .pagina:last-of-type { page-break-after: auto; break-after: auto; }
+    .imprimir { display: none; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+  @media screen and (max-width: 860px) { .pagina { zoom: .45; } }
+</style>
+</head>
+<body>
+{% for copia in ['conductor', 'despacha'] %}
+<div class="pagina">
+  <div class="cab">
+    <img src="/static/logo.png" alt="Total Agro">
+    <div class="emp">AGROINDUSTRIA E INGENIERIA D EPROYECTOS GAMS S.A.S<br>NIT: 901.538.496-8</div>
+  </div>
+  <div class="fecha">{{ rem.fecha_larga }}</div>
+  <h1>REMISIÓN DE MERCANCIA</h1>
+  <p class="senores">Señores<b>{{ rem.cliente|upper }}</b>{% if rem.ciudad %}<b>{{ rem.ciudad }}</b>{% endif %}</p>
+  <p style="margin-top:0.75in">Cordial saludo,</p>
+  <p style="margin-top:0.38in">A continuación, relacionamos la maquina despachada para sus instalaciones</p>
+  <table class="tabla">
+    <tr><th>DETALLE</th><th class="cant">CANTIDAD</th></tr>
+    {% for l in rem.lineas %}<tr><td>{{ l.descripcion|upper }}</td><td class="cant">{{ l.cantidad }}</td></tr>{% endfor %}
+  </table>
+
+  <div class="cordial">Cordialmente,</div>
+  <div class="firmas">
+    <div class="izq">
+      <img src="/static/firma_mauricio.jpg" alt="">
+      <div>JEFFERSON MAURICIO MUÑOZ SANCHEZ</div>
+      <div>Gerente comercial</div>
+      <div>Cel.: 312 5455834</div>
+      <div class="correo">agroindustriagams@gmail.com</div>
+    </div>
+    <div class="der">
+      <div class="linea"></div>
+      {% if copia == 'conductor' %}
+      <div>CONDUCTOR{% if rem.conductor %}: {{ rem.conductor|upper }}{% endif %}</div>
+      <div>Cc: {{ rem.conductor_cc or '' }}</div>
+      <div>Placa: {{ rem.placa or '' }}</div>
+      <div>Cel: {{ rem.conductor_cel or '' }}</div>
+      {% else %}
+      <div>DESPACHA</div>
+      <div>{{ (rem.despacha or '')|upper }}</div>
+      <div>CEL:{{ rem.despacha_cel or '' }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="pie"><div class="txt"><div class="pag">Página {{ loop.index }}</div>
+    Calle 77 Cra 16 Bodega 1 Amarilla La Romelia, Dosquebradas, Rda.<br>Cel-WPP 323-575-6486<br>www.totalagro.com.co</div></div>
+</div>
+{% endfor %}
+<button class="imprimir" id="btnImprimir" onclick="window.print()">🖨️ Imprimir o guardar PDF (2 hojas)</button>
+{% if enlace_externo %}
+<script>
+  // En la app (tablet/celular) la vista web no puede imprimir: se abre la misma hoja en Chrome, donde sí se puede
+  if (window.InventarioApp) {
+    const b = document.getElementById('btnImprimir');
+    b.textContent = '🖨️ Abrir en Chrome para imprimir o guardar PDF';
+    b.onclick = () => { location.href = {{ enlace_externo|tojson }}; };
+  }
+</script>
+{% endif %}
+</body>
+</html>

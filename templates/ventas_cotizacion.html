@@ -36,6 +36,7 @@
     </div>
     <div class="inv-acciones">
       {% if q.id and not pedido %}<a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}/imprimir" target="_blank">🖨️ PDF</a>{% endif %}
+      {% if q.estado == 'venta' and not sin_tabs %}<a class="inv-btn {{ 'primario' if not q.despachada else 'suave' }}" href="/ventas/cotizacion/{{ q.id }}/remision">🚚 Remisión</a>{% endif %}
       {% if q.id %}<button class="inv-btn suave" id="btnCopiar">⧉ Copiar</button>{% endif %}
     </div>
   </div>
