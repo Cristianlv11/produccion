@@ -99,7 +99,20 @@ def actividades_del_producto(cursor, maquina_id: int):
     return cursor.fetchall()
 
 
-def crear_orden(cursor, maquina_id: int, cantidad: int, nota=None, incluir=None):
+def asegurar_stock_ordenes(cursor):
+    """Órdenes «para stock» (sin venta, para tener en el almacén): lo que se empaca va sumando en Terminados en planta.
+    stock_sumado = unidades de la orden que ya se pasaron a Terminados."""
+    cursor.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS para_stock BOOLEAN NOT NULL DEFAULT FALSE")
+    cursor.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS stock_sumado INTEGER NOT NULL DEFAULT 0")
+
+
+def es_nota_de_stock(nota) -> bool:
+    """La app (hasta la 2.3) no tiene la casilla: una nota como «Stock» o «Para almacén» marca la orden para stock."""
+    t = (nota or "").lower()
+    return "stock" in t or "almac" in t or "inventario" in t
+
+
+def crear_orden(cursor, maquina_id: int, cantidad: int, nota=None, incluir=None, para_stock=None):
     """Crea la orden ABIERTA y le copia las actividades activas del producto. Devuelve el id.
     Con `incluir` (ids) solo lleva esas: las demás quedan como «no aplica» en esta orden,
     para ponerse al día con máquinas que ya pasaron por algunos procesos.
@@ -113,10 +126,13 @@ def crear_orden(cursor, maquina_id: int, cantidad: int, nota=None, incluir=None)
             from fastapi import HTTPException
             raise HTTPException(status_code=400, detail="Elija al menos una actividad que falte")
         omitir = [a for a in todas if a not in elegidas]
+    asegurar_stock_ordenes(cursor)
+    # None = se deduce de la nota (app sin casilla); las órdenes de ventas pasan False
+    para_stock = es_nota_de_stock(nota) if para_stock is None else bool(para_stock)
     cursor.execute("""
-        INSERT INTO ordenes(maquina_id, cantidad, estado, nota)
-        VALUES (%s, %s, 'ABIERTA', %s) RETURNING id
-    """, (maquina_id, cantidad, nota))
+        INSERT INTO ordenes(maquina_id, cantidad, estado, nota, para_stock)
+        VALUES (%s, %s, 'ABIERTA', %s, %s) RETURNING id
+    """, (maquina_id, cantidad, nota, para_stock))
     orden_id = cursor.fetchone()[0]
     for actividad_id in omitir:
         cursor.execute("INSERT INTO orden_actividades_omitidas (orden_id, actividad_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
@@ -155,5 +171,7 @@ def recalcular_porcentaje_orden(cursor, orden_id):
             estado = CASE WHEN %s >= 100 THEN 'CERRADA' ELSE estado END
         WHERE id = %s
     """, (porcentaje, porcentaje, orden_id))
-    
+    from routers.terminados import sincronizar_stock
+    sincronizar_stock(cursor, orden_id)
+
     return porcentaje

@@ -193,6 +193,9 @@ def aplicar_avance(cursor, orden_id: int, actividad_id: int, delta: int):
     # No se cierra sola: con un producto a medio configurar (o unidades por pieza distintas
     # a las de la orden) llegaba al 100 % y se cerraba en plena producción. Se cierra en Producción.
     cursor.execute("UPDATE ordenes SET porcentaje = %s WHERE id = %s", (porcentaje, orden_id))
+    # Órdenes para stock: lo empacado pasa a Terminados en planta
+    from routers.terminados import sincronizar_stock
+    sincronizar_stock(cursor, orden_id)
     # Descuenta del inventario los materiales de la receta para lo registrado (o lo devuelve si se borró)
     from routers.pedidos import descontar_consumos_seguro
     descontar_consumos_seguro(cursor, orden_id)
@@ -271,8 +274,10 @@ def jornada(fecha: str = "", supervisor=Depends(supervisor_android)):
 def ordenes_abiertas(supervisor=Depends(supervisor_android)):
     conn = db()
     c = conn.cursor()
+    from database import asegurar_stock_ordenes
+    asegurar_stock_ordenes(c)
     c.execute("""
-        SELECT o.id, m.nombre, o.cantidad, COALESCE(o.porcentaje, 0), o.nota
+        SELECT o.id, m.nombre, o.cantidad, COALESCE(o.porcentaje, 0), o.nota, o.para_stock
         FROM ordenes o LEFT JOIN maquinas m ON m.id = o.maquina_id
         WHERE o.estado != 'CERRADA'
         ORDER BY o.id DESC
@@ -291,6 +296,8 @@ def ordenes_abiertas(supervisor=Depends(supervisor_android)):
         etiqueta = etiqueta_orden(r[0], r[1], r[4])
         if prio:
             etiqueta = f"Prioridad {prio} · {etiqueta}"
+        elif r[5] and "stock" not in (r[4] or "").lower():
+            etiqueta = f"Stock · {etiqueta}"
         etiqueta += f" · {float(r[3]):.0f} % hecho"
         datos.append({"id": r[0], "etiqueta": etiqueta, "maquina": r[1] or "", "nota": r[4] or "", "cantidad": r[2],
                       "porcentaje": float(r[3]), "prioridad": prio or ""})
@@ -470,7 +477,7 @@ def crear_orden_supervision(data: dict, supervisor=Depends(supervisor_android)):
         incluir = data.get("incluir")
         if incluir is not None and not isinstance(incluir, list):
             raise HTTPException(status_code=400, detail="Lista de actividades inválida")
-        orden_id = crear_orden(c, maquina_id, cantidad, data.get("nota"), incluir)
+        orden_id = crear_orden(c, maquina_id, cantidad, data.get("nota"), incluir, para_stock=True if data.get("para_stock") else None)
         c.execute("SELECT nota FROM ordenes WHERE id = %s", (orden_id,))
         nota = c.fetchone()[0]
         conn.commit()

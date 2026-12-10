@@ -56,6 +56,9 @@ async function crearOrdenVenta(linea, boton) {
             <label>Nota (opcional):</label>
             <input name="nota" type="text" maxlength="80" placeholder="Exportación, cliente, lote…">
         </div>
+        <label style="display:flex; gap:8px; align-items:center; margin-bottom:10px; font-weight:600;" title="Sin venta: lo que se empaca pasa solo a Terminados en planta">
+            <input type="checkbox" name="para_stock" value="1"> 📦 Para stock (almacén)
+        </label>
         <button type="submit" class="btn">Crear</button>
 
         <!-- Qué actividades faltan: para ponerse al día con máquinas que ya pasaron por algunos procesos -->
@@ -147,6 +150,7 @@ async function cambiarActividad(orden, actividad, accion, boton) {
         <div>
             <h3 style="margin:0; font-size:1.25rem;">
                 {% if o.prioridad %}<span class="prio prio-{{ o.prioridad }}" style="font-size:.8rem">{{ PRIORIDADES[o.prioridad] }}</span>{% endif %}
+                {% if o.para_stock %}<span class="prio" style="font-size:.8rem; background:#e0f2fe; color:#075985" title="Lo que se empaca pasa solo a Terminados en planta">📦 Para stock</span>{% endif %}
                 Orden {{o.id}} — {{o.producto}}{% if o.nota %} · {{ o.nota }}{% endif %}
                 <span style="color:var(--text-muted); font-weight:400; font-size:1rem;">({{o.cantidad}} uds)</span>
             </h3>

@@ -429,6 +429,8 @@ def guardar_registro_android(data: dict, operario_id: int):
             estado=CASE WHEN %s >= 100 THEN 'CERRADA' ELSE estado END
         WHERE id=%s
     """,(porcentaje, porcentaje, orden_id))
+    from routers.terminados import sincronizar_stock
+    sincronizar_stock(c, orden_id)
 
     # Descuenta del inventario los materiales de la receta para esta actividad
     from routers.pedidos import descontar_consumos_seguro

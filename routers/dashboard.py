@@ -182,8 +182,10 @@ def panel(request: Request):
     c.execute("SELECT id, nombre FROM maquinas")
     maquinas = c.fetchall()
 
+    from database import asegurar_stock_ordenes
+    asegurar_stock_ordenes(c)
     c.execute("""
-        SELECT o.id, m.nombre, o.cantidad, o.estado, o.cerrado_en, o.nota
+        SELECT o.id, m.nombre, o.cantidad, o.estado, o.cerrado_en, o.nota, o.para_stock, o.stock_sumado
         FROM ordenes o
         JOIN maquinas m ON m.id = o.maquina_id
         ORDER BY o.id DESC
@@ -264,6 +266,8 @@ def panel(request: Request):
             "porcentaje": porcentaje_general,
             "cerrado_en": o[4],
             "nota": o[5] or "",
+            "para_stock": bool(o[6]),
+            "stock_sumado": o[7] or 0,
             "omitidas": omitidas_por_orden.get(oid, []),
             "pedido": pedidos.get(oid),
             "prioridad": prioridades.get(oid),
@@ -314,6 +318,9 @@ def cerrar_orden(orden_id: int, request: Request):
             cerrado_en=%s
         WHERE id=%s
     """, (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), orden_id))
+    # Si era para stock, lo que faltaba pasa a Terminados en planta
+    from routers.terminados import sincronizar_stock
+    sincronizar_stock(c, orden_id)
 
     conn.commit()
     # Si la orden era de una venta y con esto quedó lista, se le avisa a ventas para el despacho
@@ -342,7 +349,7 @@ def eliminar(id: int):
 
 @router.post("/crear_orden_web")
 def crear_orden_web(request: Request, cantidad: int = Form(...), maquina: int = Form(...), nota: str = Form(""),
-                    elegir: str = Form(""), incluir: List[int] = Form(default=[])):
+                    elegir: str = Form(""), incluir: List[int] = Form(default=[]), para_stock: str = Form("")):
 
     if not require_admin(request):
         return RedirectResponse("/admin", 303)
@@ -352,7 +359,7 @@ def crear_orden_web(request: Request, cantidad: int = Form(...), maquina: int = 
     try:
         # La nota distingue órdenes del mismo producto (p. ej. "Exportación"); se ve en la app de cortes.
         # Con «elegir», solo van las actividades marcadas (las que faltan); el resto queda «no aplica».
-        crear_orden(c, maquina, cantidad, nota, incluir if elegir else None)
+        crear_orden(c, maquina, cantidad, nota, incluir if elegir else None, para_stock=True if para_stock else None)
         conn.commit()
     except HTTPException as e:
         conn.rollback()

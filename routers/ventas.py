@@ -893,7 +893,7 @@ def crear_orden_de_venta(request: Request, linea_id: int):
     if f[0]:
         conn.close()
         return {"ok": True, "orden_id": f[0]}
-    orden_id = crear_orden(c, f[2], f[1], f"Venta {f[3]} · {f[4] or ''}"[:80])
+    orden_id = crear_orden(c, f[2], f[1], f"Venta {f[3]} · {f[4] or ''}"[:80], para_stock=False)
     c.execute("UPDATE ventas_lineas SET orden_id = %s WHERE id = %s", (orden_id, linea_id))
     conn.commit()
     conn.close()

@@ -46,6 +46,70 @@ def asegurar_schema_terminados(cursor):
     cursor.execute("ALTER TABLE terminados ADD COLUMN IF NOT EXISTS falta TEXT")
 
 
+def _unidades_listas(cursor, orden_id, cantidad, estado):
+    """Unidades de la orden ya terminadas: todas si está cerrada; si no, las que ya pasaron por empaque
+    (la actividad de empaque más atrasada manda). Sin actividades de empaque, solo cuenta al cerrar."""
+    if estado == "CERRADA":
+        return cantidad
+    cursor.execute("""
+        SELECT oa.cantidad_realizada, oa.cantidad_total
+        FROM orden_actividades oa JOIN actividades a ON a.id = oa.actividad_id
+        LEFT JOIN procesos p ON p.id = a.proceso_id
+        WHERE oa.orden_id = %s AND oa.cantidad_total > 0
+          AND (a.nombre ILIKE '%%empaque%%' OR p.nombre ILIKE '%%empaque%%')
+    """, (orden_id,))
+    filas = cursor.fetchall()
+    if not filas:
+        return 0
+    return max(0, min(cantidad, min(int((r[0] or 0) * cantidad // r[1]) for r in filas)))
+
+
+def sincronizar_stock(cursor, orden_id=None):
+    """Pasa a Terminados en planta lo terminado de las órdenes «para stock» (o lo devuelve si se borró un registro).
+    Sin orden_id revisa todas. Nunca rompe a quien la llama: los errores quedan en el log."""
+    try:
+        cursor.execute("SAVEPOINT stock_terminados")
+        from database import asegurar_stock_ordenes
+        asegurar_stock_ordenes(cursor)
+        asegurar_schema_terminados(cursor)
+        cursor.execute(f"""
+            SELECT o.id, o.cantidad, o.estado, o.stock_sumado, m.nombre
+            FROM ordenes o JOIN maquinas m ON m.id = o.maquina_id
+            WHERE o.para_stock {"AND o.id = %s" if orden_id else "AND (o.estado <> 'CERRADA' OR o.stock_sumado <> o.cantidad)"}
+            FOR UPDATE OF o
+        """, (orden_id,) if orden_id else ())
+        for oid, cantidad, estado, sumado, producto in cursor.fetchall():
+            listas = _unidades_listas(cursor, oid, cantidad or 0, estado)
+            cambio = listas - (sumado or 0)
+            if not cambio:
+                continue
+            cursor.execute("SELECT id, cantidad FROM terminados WHERE activo AND lower(nombre) = lower(%s) ORDER BY id LIMIT 1 FOR UPDATE",
+                           (producto,))
+            f = cursor.fetchone()
+            if not f:
+                if cambio < 0:
+                    cursor.execute("UPDATE ordenes SET stock_sumado = %s WHERE id = %s", (listas, oid))
+                    continue
+                cursor.execute("INSERT INTO terminados (nombre, categoria, cantidad, actualizado_por) VALUES (%s, %s, 0, 'producción') RETURNING id, cantidad",
+                               (producto, CATEGORIAS[0]))
+                f = cursor.fetchone()
+            # Si ya salieron del almacén no se deja en negativo
+            queda = max(0, f[1] + cambio)
+            cursor.execute("UPDATE terminados SET cantidad = %s, actualizado = NOW(), actualizado_por = 'producción' WHERE id = %s",
+                           (queda, f[0]))
+            cursor.execute("INSERT INTO terminados_movs (terminado_id, cambio, queda, motivo, nota, usuario) VALUES (%s,%s,%s,%s,%s,'producción')",
+                           (f[0], queda - f[1], queda, MOTIVOS_ENTRA[0] if cambio > 0 else MOTIVOS_ENTRA[2],
+                            f"Orden #{oid} para stock" + (" (cerrada)" if estado == "CERRADA" else " (empacadas)")))
+            cursor.execute("UPDATE ordenes SET stock_sumado = %s WHERE id = %s", (listas, oid))
+        cursor.execute("RELEASE SAVEPOINT stock_terminados")
+    except Exception as e:  # noqa: BLE001 — registrar producción nunca debe fallar por esto
+        print("Stock a terminados:", e)
+        try:
+            cursor.execute("ROLLBACK TO SAVEPOINT stock_terminados")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _rol(request: Request, roles):
     if not (request.session.get("username") and request.session.get("role") in roles):
         raise HTTPException(status_code=401, detail="Este usuario no puede hacer eso")
@@ -69,6 +133,8 @@ def ver_terminados(request: Request):
     rol = _rol(request, ROLES_VER)
     conn = db()
     c = conn.cursor()
+    sincronizar_stock(c)
+    conn.commit()
     c.execute("""SELECT id, nombre, categoria, cantidad, nota, actualizado, actualizado_por, casi, falta
                  FROM terminados WHERE activo ORDER BY categoria, nombre""")
     items = [{"id": r[0], "nombre": r[1], "categoria": r[2], "cantidad": r[3], "nota": r[4] or "",
