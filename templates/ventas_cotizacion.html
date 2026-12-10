@@ -215,14 +215,14 @@
   const PUEDE_PASAR = {{ puede_pasar|tojson }};
   const post = (accion, extra) => invPost('/ventas/cotizacion/' + COT + '/estado', Object.assign({ accion }, extra || {}));
   const cop = $('btnCopiar');
-  if (cop) cop.onclick = async () => { const r = await post('copiar'); if (r.ok) location.href = '/ventas/cotizacion/' + r.datos.id; else alert(r.error); };
+  if (cop) cop.onclick = async () => { const r = await post('copiar'); if (r.ok) location.href = '/ventas/cotizacion/' + r.datos.id; else avisar(r.error); };
   const desp = $('btnDespachada');
-  // Dos toques en lugar de ventana de confirmación: el primero pregunta, el segundo marca
+  // Pregunta dentro de la página antes de marcarla (no se puede deshacer desde aquí)
   if (desp) desp.onclick = async () => {
-    if (!desp.dataset.seguro) { desp.dataset.seguro = '1'; desp.dataset.texto = desp.textContent; desp.textContent = '¿Seguro? Toque otra vez'; setTimeout(() => { delete desp.dataset.seguro; desp.textContent = desp.dataset.texto; }, 4000); return; }
-    const r = await post('despachada'); if (r.ok) location.reload(); else alert(r.error); };
+    if (!await preguntar(desp.textContent.includes('recogió') ? '¿El cliente ya la recogió?' : '¿Ya salió el despacho de esta venta?', 'Sí, marcar', 'No')) return;
+    const r = await post('despachada'); if (r.ok) { avisarDespues('✓ Venta marcada como despachada'); location.reload(); } else avisar(r.error); };
   const reab = $('btnReabrir');
-  if (reab) reab.onclick = async () => { const r = await post('reabrir'); if (r.ok) location.reload(); else alert(r.error); };
+  if (reab) reab.onclick = async () => { const r = await post('reabrir'); if (r.ok) location.reload(); else avisar(r.error); };
   const bDesp = $('btnDespacho');
   if (bDesp) bDesp.onclick = async () => {
     $('dError').textContent = '';
@@ -238,7 +238,7 @@
   const prio = $('selPrioridad');
   if (prio) prio.onchange = async () => {
     const r = await invPost('/ventas/cotizacion/' + COT + '/prioridad', { prioridad: prio.value });
-    if (!r.ok) alert(r.error);
+    if (!r.ok) avisar(r.error);
   };
   if (!{{ 'true' if abierta else 'false' }}) return;
   const TIPO = {{ q.tipo|tojson }};

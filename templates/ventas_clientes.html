@@ -35,13 +35,13 @@
   const arch = $('archivo');
   arch.onchange = async () => {
     if (!arch.files.length) return;
-    const tipo = confirm('¿Son clientes que ya compran?\n\nAceptar = clientes · Cancelar = prospectos (por ejemplo, la base de almacenes)') ? 'cliente' : 'prospecto';
+    const tipo = await preguntar('¿Son clientes que ya compran, o prospectos (por ejemplo, la base de almacenes)?', '👥 Clientes que ya compran', 'Prospectos') ? 'cliente' : 'prospecto';
     const enviar = async probar => { const fd = new FormData(); fd.append('archivo', arch.files[0]); fd.append('tipo', tipo); if (probar) fd.append('probar', '1'); return invForm('/ventas/clientes/importar', fd); };
     const p = await enviar(true);
-    if (!p.ok) { alert(p.error); arch.value = ''; return; }
-    if (!confirm(`Nuevos: ${p.datos.nuevos}\nYa existían (se completan): ${p.datos.actualizados}\nColumnas reconocidas: ${p.datos.columnas.join(', ')}\n\n¿Cargarlos?`)) { arch.value = ''; return; }
+    if (!p.ok) { avisar(p.error); arch.value = ''; return; }
+    if (!await preguntar(`Nuevos: ${p.datos.nuevos} · Ya existían (se completan): ${p.datos.actualizados} · Columnas reconocidas: ${p.datos.columnas.join(', ')}. ¿Cargarlos?`, 'Sí, cargarlos', 'No')) { arch.value = ''; return; }
     const r = await enviar(false);
-    if (r.ok) location.reload(); else alert(r.error);
+    if (r.ok) { avisarDespues('✓ Clientes cargados'); location.reload(); } else avisar(r.error);
   };
 })();
 </script>
