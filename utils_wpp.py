@@ -134,7 +134,6 @@ def avisar_roles(cursor, roles, mensaje: str, excepto: str = None, usuarios=None
 # Personas sin usuario propio para ese rol que igual reciben sus avisos por WhatsApp
 WHATSAPP_COPIAS = {
     "admin": ["573182173106"],   # Paula, supervisora de producción (los avisos de producción van al rol admin)
-    "ventas": ["573125455834"],  # Mauricio, ventas (sin usuario)
 }
 
 

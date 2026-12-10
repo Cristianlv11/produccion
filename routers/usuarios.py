@@ -172,7 +172,7 @@ def crear_usuario(
                 conn.rollback()
                 return volver("Ese operario ya tiene un usuario. Edítelo o resetee su clave en la lista.")
 
-        debe_cambiar = role == "operario" and debe_cambiar_password == "on"
+        debe_cambiar = role in ("operario", "ventas") and debe_cambiar_password == "on"
 
         c.execute(
             """
@@ -256,7 +256,7 @@ def reset_password_usuario(request: Request, user_id: int):
         UPDATE users
         SET password = %s,
             debe_cambiar_password = TRUE
-        WHERE id = %s AND role IN ('operario', 'jefe_produccion')
+        WHERE id = %s AND role IN ('operario', 'jefe_produccion', 'ventas')
         """,
         (hash_password(PASSWORD_TEMPORAL_DEFAULT), user_id),
     )

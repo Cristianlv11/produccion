@@ -445,6 +445,15 @@ async def guardar_cotizacion(request: Request):
         c.execute("""INSERT INTO ventas_lineas (cotizacion_id, producto_id, descripcion, cantidad, valor_unitario, iva, posicion, armada)
                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""", (cot_id, producto_id, desc, cant, valor, iva, pos, armada))
     conn.commit()
+    if not d.get("id"):
+        # Cotización o pedido nuevo: los demás de ventas (Lina) se enteran para revisarlo y pasarlo a venta
+        usuario = request.session.get("username")
+        c.execute("SELECT nombre FROM ventas_clientes WHERE id = %s", (cliente_id,))
+        f = c.fetchone()
+        tipo = "Pedido nuevo" if d.get("tipo") == "pedido" else "Cotización nueva"
+        avisar_roles(c, ["ventas"], f"📝 *{tipo}* N.º {numero} · {f[0] if f else ''} · de {usuario}\n"
+                     + "\n".join(f"{cant} × {desc[:60]}" for _, desc, cant, *_ in lineas[:8])
+                     + f"\n{URL_APP}/ventas", excepto=usuario)
     conn.close()
     return {"ok": True, "id": cot_id}
 
@@ -475,7 +484,7 @@ async def pasar_a_venta(request: Request, cot_id: int):
         cliente = q["cliente"]["nombre"] if q["cliente"] else ""
         origen = "pedido" if q["tipo"] == "pedido" else "cotización"
         titulo = "Venta corregida para programar" if q["en_correccion"] else "Nueva venta para programar"
-        avisar_roles(c, ["admin"], f"🧾 *{titulo}* · {origen} {q['numero']} · {cliente}\n"
+        avisar_roles(c, ["admin", "ventas"], f"🧾 *{titulo}* · {origen} {q['numero']} · {cliente}\n"
                      + "\n".join(maquinas) + f"\nLista en planta para: {entrega.strftime('%d/%m/%Y')}"
                      + f"\nPrioridad: {PRIORIDADES[prioridad]}\n{URL_APP}/panel",
                      excepto=request.session.get("username"))

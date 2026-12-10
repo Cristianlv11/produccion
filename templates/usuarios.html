@@ -186,7 +186,7 @@
                                 {% endif %}
                             </td>
                             <td class="text-end">
-                                {% if u[2] in ("operario", "jefe_produccion") %}
+                                {% if u[2] in ("operario", "jefe_produccion", "ventas") %}
                                 <form method="post" action="/usuarios/reset_password/{{ u[0] }}" style="display:inline;">
     <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
                                     <button type="submit" class="btn btn-sm btn-outline-warning" title="Resetear Clave">
