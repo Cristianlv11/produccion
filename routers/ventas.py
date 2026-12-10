@@ -89,6 +89,8 @@ def asegurar_schema_ventas(cursor):
             orden INTEGER DEFAULT 0,
             activo BOOLEAN DEFAULT TRUE
         )""")
+    # Vendedores que suben pedidos pero no los pasan a producción (eso lo hace Lina tras revisarlos)
+    cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS pasa_a_venta BOOLEAN DEFAULT TRUE")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS ventas_clientes(
             id SERIAL PRIMARY KEY,
@@ -169,6 +171,15 @@ def _permitido(request: Request):
         return
     if not (request.session.get("username") and request.session.get("role") in ROLES_VENTAS):
         raise HTTPException(status_code=401, detail="Debe iniciar sesión con un usuario de ventas")
+
+
+def _puede_pasar(c, request: Request) -> bool:
+    """¿Este usuario puede pasar cotizaciones y pedidos a venta (a producción)?"""
+    if request.session.get("role") != "ventas":
+        return True
+    c.execute("SELECT COALESCE(pasa_a_venta, TRUE) FROM users WHERE username = %s", (request.session.get("username"),))
+    f = c.fetchone()
+    return bool(f[0]) if f else True
 
 
 def _conn():
@@ -372,7 +383,7 @@ def ver_cotizacion(request: Request, cot_id: str, tipo: str = "cotizacion"):
                  GROUP BY solicitado_por ORDER BY COUNT(*) DESC LIMIT 20""")
     solicitantes = [r[0] for r in c.fetchall()]
     a_json = lambda o: json.dumps(o, default=lambda v: float(v) if isinstance(v, Decimal) else str(v), ensure_ascii=False)  # noqa: E731
-    contexto = {"q": q, "productos": productos, "clientes": clientes, "pestana": "cotizaciones",
+    contexto = {"q": q, "productos": productos, "clientes": clientes, "pestana": "cotizaciones", "puede_pasar": _puede_pasar(c, request),
                 "entrega_sugerida": _dias_habiles(date.today(), 5), "esperas": ESPERAS_DESPACHO, "recogida": RECOGIDA, "solicitantes": solicitantes,
                 "plazos": {n: _dias_habiles(date.today(), n).isoformat() for n in (5, 10, 15, 20)},
                 "productos_json": a_json([{k: p[k] for k in ("id", "referencia", "categoria", "nombre", "variante", "precio_lista", "iva", "base", "maquina", "armado_opcional")}
@@ -451,7 +462,8 @@ async def guardar_cotizacion(request: Request):
         c.execute("SELECT nombre FROM ventas_clientes WHERE id = %s", (cliente_id,))
         f = c.fetchone()
         tipo = "Pedido nuevo" if d.get("tipo") == "pedido" else "Cotización nueva"
-        avisar_roles(c, ["ventas"], f"📝 *{tipo}* N.º {numero} · {f[0] if f else ''} · de {usuario}\n"
+        revisar = "" if _puede_pasar(c, request) else " para revisar y pasar a producción"
+        avisar_roles(c, ["ventas"], f"📝 *{tipo}{revisar}* N.º {numero} · {f[0] if f else ''} · de {usuario}\n"
                      + "\n".join(f"{cant} × {desc[:60]}" for _, desc, cant, *_ in lineas[:8])
                      + f"\n{URL_APP}/ventas", excepto=usuario)
     conn.close()
@@ -470,6 +482,9 @@ async def pasar_a_venta(request: Request, cot_id: int):
     anticipo = _num(d["anticipo"], "anticipo", positivo=False) if str(d.get("anticipo") or "").strip() else None
     prioridad = d.get("prioridad") if d.get("prioridad") in PRIORIDADES else "media"
     conn, c = _conn()
+    if not _puede_pasar(c, request):
+        conn.close()
+        raise HTTPException(status_code=403, detail="Lina revisa el pedido y lo pasa a producción")
     q = _cotizacion(c, cot_id)
     if q["estado"] != "abierta":
         conn.close()

@@ -36,7 +36,7 @@
     <div class="inv-acciones">
       {% if q.id and not pedido %}<a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}/imprimir" target="_blank">🖨️ PDF</a>{% endif %}
       {% if q.id %}<button class="inv-btn suave" id="btnCopiar">⧉ Copiar</button>{% endif %}
-      {% if q.id and abierta and not pedido %}<button class="inv-btn primario" id="btnVenta">✔ El cliente aceptó</button>{% endif %}
+      {% if q.id and abierta and not pedido and puede_pasar %}<button class="inv-btn primario" id="btnVenta">✔ El cliente aceptó</button>{% endif %}
     </div>
   </div>
 
@@ -149,6 +149,7 @@
   <div class="barra-acc" style="justify-content:flex-end; margin-bottom:90px">
     <span class="error" id="error"></span>
     {% if pedido %}
+    {% if not puede_pasar %}<span style="color:#64748b; font-size:.9rem">Lina lo revisa y lo pasa a producción</span>{% endif %}
     <button class="inv-btn primario" id="btnPedido" style="min-width:200px">✔ Guardar pedido</button>
     {% else %}
     {% if q.id %}<button class="inv-btn suave" id="btnPerdida" style="color:#b91c1c">No se dio</button>{% endif %}
@@ -224,6 +225,7 @@
 (function () {
   const $ = id => document.getElementById(id);
   const COT = {{ q.id|tojson }};
+  const PUEDE_PASAR = {{ puede_pasar|tojson }};
   const post = (accion, extra) => invPost('/ventas/cotizacion/' + COT + '/estado', Object.assign({ accion }, extra || {}));
   const cop = $('btnCopiar');
   if (cop) cop.onclick = async () => { const r = await post('copiar'); if (r.ok) location.href = '/ventas/cotizacion/' + r.datos.id; else alert(r.error); };
@@ -376,6 +378,7 @@
     $('error').textContent = '';
     const r = await guardar(); if (!r.ok) { $('error').textContent = r.error; return; }
     cotId = r.datos.id;
+    if (!PUEDE_PASAR) { location.href = '/ventas/cotizacion/' + cotId; return; }
     $('vError').textContent = ''; $('dlgVenta').showModal();
   };
   const per = $('btnPerdida');
