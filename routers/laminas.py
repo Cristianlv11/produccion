@@ -152,6 +152,9 @@ def asegurar_schema_laminas(cursor):
     cursor.execute("ALTER TABLE lam_piezas ADD COLUMN IF NOT EXISTS miniatura BYTEA")
     cursor.execute("ALTER TABLE lam_piezas ADD COLUMN IF NOT EXISTS medida TEXT")
     cursor.execute("ALTER TABLE lam_cortes ADD COLUMN IF NOT EXISTS hoja_id INTEGER REFERENCES lam_hojas(id) ON DELETE SET NULL")
+    # «Otra»: cortes para algo que no es una máquina del catálogo (ej.: proyecto de Yuca), con su nombre y sus láminas
+    cursor.execute("ALTER TABLE lam_cortes ADD COLUMN IF NOT EXISTS otro TEXT")
+    cursor.execute("ALTER TABLE lam_cortes ADD COLUMN IF NOT EXISTS otro_laminas NUMERIC")
 
 
 def nombre_tipo(texto) -> str:
@@ -262,14 +265,14 @@ def _ordenes_abiertas(c):
 def _cortes(c, limite=60):
     c.execute("""SELECT k.id, k.fecha, k.material, k.calibre, k.laminas, k.maquina_ids, k.operario, k.nota, k.detallado,
                         (SELECT COALESCE(SUM(cantidad), 0) FROM lam_movs WHERE corte_id = k.id), t.nombre, k.hoja_id,
-                        n.nombre, h.orden, (SELECT COUNT(*) FROM lam_hojas WHERE nesteo_id = n.id)
+                        n.nombre, h.orden, (SELECT COUNT(*) FROM lam_hojas WHERE nesteo_id = n.id), k.otro, k.otro_laminas
                  FROM lam_cortes k LEFT JOIN lam_tipos t ON t.id = k.tipo_id
                  LEFT JOIN lam_hojas h ON h.id = k.hoja_id LEFT JOIN lam_nesteos n ON n.id = h.nesteo_id
                  ORDER BY k.detallado, k.fecha DESC, k.id DESC LIMIT %s""", (limite,))
     cortes = [{"id": r[0], "fecha": r[1].isoformat(), "fecha_txt": r[1].strftime("%d/%m/%Y"), "material": r[2] or "",
                "calibre": r[3] or "", "laminas": float(r[4]) if r[4] is not None else None, "maquina_ids": list(r[5] or []),
                "operario": r[6] or "", "nota": r[7] or "", "detallado": r[8], "piezas": float(r[9]), "tipo": r[10] or "",
-               "reparto": {}, "hoja_id": r[11],
+               "reparto": {}, "hoja_id": r[11], "otro": r[15] or "", "otro_laminas": float(r[16]) if r[16] is not None else None,
                "hoja": (f"{r[12]} · hoja {r[13]} de {r[14]}" if r[14] and r[14] > 1 else r[12]) if r[11] else ""} for r in c.fetchall()]
     if cortes:
         c.execute("SELECT corte_id, maquina_id, SUM(laminas) FROM lam_movs_laminas WHERE corte_id = ANY(%s) GROUP BY 1, 2",
@@ -446,19 +449,21 @@ async def guardar_corte(request: Request):
     _permitido(request)
     d = await request.json()
     ids = sorted({int(x) for x in d.get("maquina_ids") or [] if str(x).isdigit()})
-    if not ids:
-        raise HTTPException(status_code=400, detail="Marque para qué máquinas salió el corte")
+    otro = _texto(d, "otro", 80) or None
+    otro_laminas = _num(d.get("otro_laminas"), "láminas") if otro and str(d.get("otro_laminas") or "").strip() not in ("", "0") else None
+    if not ids and not otro:
+        raise HTTPException(status_code=400, detail="Marque para qué máquinas salió el corte (o «Otra» y escriba cuál)")
     reparto = {}
     for mid, v in (d.get("reparto") or {}).items():
         if str(mid).isdigit() and int(mid) in ids and str(v or "").strip() not in ("", "0"):
             reparto[int(mid)] = _num(v, "láminas")
-    laminas = sum(reparto.values(), Decimal(0)) or (_num(d.get("laminas"), "láminas") if str(d.get("laminas") or "").strip() else None)
+    laminas = (sum(reparto.values(), Decimal(0)) + (otro_laminas or 0)) or (_num(d.get("laminas"), "láminas") if str(d.get("laminas") or "").strip() else None)
     piezas = _lineas(d)
     fecha = _fecha(d.get("fecha"))
     usuario = request.session.get("username")
     conn, c = _conn()
     tipo_id = _tipo_id(c, d.get("tipo")) if str(d.get("tipo") or "").strip() else None
-    if reparto and not tipo_id:
+    if (reparto or otro_laminas) and not tipo_id:
         conn.close()
         raise HTTPException(status_code=400, detail="Escriba qué lámina se cortó (ej.: Lámina 0.85 mm inox 430)")
     if tipo_id and not d.get("material"):
@@ -468,17 +473,17 @@ async def guardar_corte(request: Request):
     if d.get("id"):
         corte_id = int(d["id"])
         c.execute("""UPDATE lam_cortes SET fecha=%s, material=%s, calibre=%s, laminas=%s, maquina_ids=%s, operario=%s, nota=%s,
-                     tipo_id=%s, hoja_id=COALESCE(%s, hoja_id) WHERE id=%s RETURNING detallado""",
+                     tipo_id=%s, hoja_id=COALESCE(%s, hoja_id), otro=%s, otro_laminas=%s WHERE id=%s RETURNING detallado""",
                   (fecha, _texto(d, "material", 120), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
-                   _texto(d, "nota", 200), tipo_id, hoja_id, corte_id))
+                   _texto(d, "nota", 200), tipo_id, hoja_id, otro, otro_laminas, corte_id))
         if not c.fetchone():
             conn.close()
             raise HTTPException(status_code=404, detail="Corte no encontrado")
     else:
-        c.execute("""INSERT INTO lam_cortes (fecha, material, calibre, laminas, maquina_ids, operario, nota, usuario, tipo_id, hoja_id)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        c.execute("""INSERT INTO lam_cortes (fecha, material, calibre, laminas, maquina_ids, operario, nota, usuario, tipo_id, hoja_id, otro, otro_laminas)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                   (fecha, _texto(d, "material", 120), _texto(d, "calibre", 30), laminas, ids, _texto(d, "operario", 60),
-                   _texto(d, "nota", 200), usuario, tipo_id, hoja_id))
+                   _texto(d, "nota", 200), usuario, tipo_id, hoja_id, otro, otro_laminas))
         corte_id = c.fetchone()[0]
     # El reparto de láminas por máquina se reemplaza entero (al corregir el corte no se duplica)
     c.execute("DELETE FROM lam_movs_laminas WHERE corte_id = %s", (corte_id,))
@@ -487,7 +492,7 @@ async def guardar_corte(request: Request):
                      VALUES (%s,%s,%s,'corte',%s,%s,%s)""", (maquina_id, tipo_id, n, corte_id, fecha, usuario))
     for pieza_id, cant in piezas:
         _mover(c, pieza_id, "corte", cant, usuario, fecha, _texto(d, "operario", 60), None, corte_id)
-    if piezas or reparto:
+    if piezas or reparto or otro_laminas:
         c.execute("UPDATE lam_cortes SET detallado = TRUE WHERE id = %s", (corte_id,))
     conn.commit()
     conn.close()

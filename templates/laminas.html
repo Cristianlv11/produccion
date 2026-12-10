@@ -23,6 +23,8 @@
                 border:1px solid #e5e7eb; border-radius:10px; padding:8px; }
   .lam-checks label { display:flex; gap:8px; align-items:center; font-weight:500; margin:0; }
   .lam-checks input { width:22px; height:22px; }
+  .lam-otra { display:flex !important; gap:8px; align-items:center; font-weight:600; margin:8px 0 4px !important; }
+  .lam-otra input { width:22px; height:22px; }
   .lam-lineas { display:flex; flex-direction:column; gap:6px; max-height:46vh; overflow:auto; margin-top:6px; }
   .lam-linea { display:grid; grid-template-columns:1fr 96px; gap:8px; align-items:center; padding:6px 8px; border:1px solid #f1f5f9; border-radius:10px; }
   .lam-linea input { min-height:44px; font-size:1.1rem; text-align:center; }
@@ -138,6 +140,8 @@
     <label>¿Qué lámina se cortó?<input id="kTipo" list="dlTipos" placeholder="Ej.: Lámina 0.85 mm inox 430" autocomplete="off"></label>
     <label style="margin-bottom:4px">¿Para qué máquinas salió el corte?</label>
     <div class="lam-checks" id="kMaquinas"></div>
+    <label class="lam-otra"><input type="checkbox" id="kOtraMarca"> Otra (escribir cuál)</label>
+    <input id="kOtra" placeholder="Ej.: Proyecto de Yuca" maxlength="80" hidden>
     <h3 style="margin:14px 0 2px; font-size:1rem">¿Cuántas láminas para cada máquina?</h3>
     <p class="sub" style="margin:0 0 4px">Si una lámina se repartió entre dos máquinas, escriba la parte de cada una (ej.: 0,5 y 0,5).</p>
     <div class="lam-lineas" id="kReparto"></div>
@@ -441,12 +445,15 @@
     const antes = {};
     [...$('kReparto').querySelectorAll('input')].forEach(i => { antes[i.dataset.maq] = i.value; });
     const tipo = clave($('kTipo').value);
-    $('kReparto').innerHTML = !ids.length ? '<p class="sub">Marque primero las máquinas.</p>' : ids.map(mid => {
+    const otra = $('kOtraMarca').checked;
+    $('kOtra').hidden = !otra;
+    $('kReparto').innerHTML = !ids.length && !otra ? '<p class="sub">Marque primero las máquinas.</p>' : ids.map(mid => {
       const k = (consumoDe[mid] || []).find(x => clave(x.tipo) === tipo);
       const ayuda = k && k.por_maquina ? 'gasta ' + n(k.por_maquina) + ' por máquina · ya hay ' + n(k.cortadas) + ' cortadas' : (tipo ? 'esta máquina no tiene registrada esa lámina' : '');
       return '<div class="lam-linea"><span><b>' + esc(nombreMaq[mid]) + '</b><small>' + esc(ayuda) + '</small></span><input inputmode="decimal" placeholder="0" data-maq="' + mid +
         '" value="' + esc(antes[mid] ?? (ids.length === 1 && $('kReparto').dataset.total ? $('kReparto').dataset.total : '')) + '"></div>';
-    }).join('');
+    }).join('') + (otra ? '<div class="lam-linea"><span><b>' + esc($('kOtra').value.trim() || 'Otra') + '</b><small>no es una máquina del catálogo</small></span>' +
+      '<input inputmode="decimal" placeholder="0" data-maq="otro" value="' + esc(antes.otro ?? '') + '"></div>' : '');
     const ps = PIEZAS.filter(p => ids.includes(p.maquina_id));
     const previas = {};
     [...$('kPiezas').querySelectorAll('input')].forEach(i => { if (i.value) previas[i.dataset.id] = i.value; });
@@ -465,17 +472,23 @@
       .map(m => '<label><input type="checkbox" value="' + m.id + '"' + (ids.includes(m.id) ? ' checked' : '') + '> ' + esc(m.nombre) + '</label>').join('')
       || '<span class="sub">Primero registre las láminas o las piezas de las máquinas.</span>';
     $('kReparto').innerHTML = ''; $('kPiezas').innerHTML = '';
+    $('kOtraMarca').checked = !!(k && k.otro); $('kOtra').value = k ? k.otro : '';
     piezasCorte();
+    if (k && k.otro_laminas != null) $('kReparto').querySelector('[data-maq="otro"]').value = k.otro_laminas;
     if (k) [...$('kReparto').querySelectorAll('input')].forEach(i => { const v = k.reparto[i.dataset.maq]; if (v != null) i.value = v; });
     $('dlgCorte').showModal();
   }
   $('kTipo').addEventListener('input', piezasCorte);
   $('kMaquinas').addEventListener('change', piezasCorte);
+  $('kOtraMarca').addEventListener('change', () => { piezasCorte(); if ($('kOtraMarca').checked) $('kOtra').focus(); });
+  $('kOtra').addEventListener('change', piezasCorte);
   $('formCorte').addEventListener('submit', async e => {
     e.preventDefault();
     const reparto = {};
-    [...$('kReparto').querySelectorAll('input')].forEach(i => { reparto[i.dataset.maq] = i.value; });
-    const r = await post('/laminas/corte', { id: corteId, fecha: $('kFecha').value, operario: $('kOperario').value, tipo: $('kTipo').value,
+    [...$('kReparto').querySelectorAll('input')].forEach(i => { if (i.dataset.maq !== 'otro') reparto[i.dataset.maq] = i.value; });
+    const otra = $('kOtraMarca').checked, otraLam = $('kReparto').querySelector('[data-maq="otro"]');
+    if (otra && !$('kOtra').value.trim()) { $('kError').textContent = 'Escriba para qué es «Otra» (ej.: Proyecto de Yuca)'; $('kOtra').focus(); return; }
+    const r = await post('/laminas/corte', { id: corteId, otro: otra ? $('kOtra').value : '', otro_laminas: otra && otraLam ? otraLam.value : '', fecha: $('kFecha').value, operario: $('kOperario').value, tipo: $('kTipo').value,
       nota: $('kNota').value, reparto, maquina_ids: [...$('kMaquinas').querySelectorAll('input:checked')].map(i => i.value),
       piezas: [...$('kPiezas').querySelectorAll('input')].map(i => ({ pieza_id: i.dataset.id, cantidad: i.value })) });
     if (r.ok) location.reload(); else $('kError').textContent = r.error;
@@ -485,7 +498,8 @@
     CORTES.forEach(k => {
       const d = document.createElement('div'); d.className = 'lam-corte' + (k.detallado ? '' : ' pendiente');
       d.innerHTML = '<div><b>' + k.fecha_txt + ' · ' + esc(k.tipo || [k.material, k.calibre && 'cal. ' + k.calibre].filter(Boolean).join(' · ') || 'Lámina') +
-        (k.laminas ? ' · ' + n(k.laminas) + ' lámina(s)' : '') + '</b>' + (k.hoja ? '<br><small>🗺️ ' + esc(k.hoja) + '</small>' : '') + '<br><small>Para: ' + esc(k.maquina_ids.map(i => nombreMaq[i] + (k.reparto[i] != null ? ' (' + n(k.reparto[i]) + ')' : '')).join(', ')) +
+        (k.laminas ? ' · ' + n(k.laminas) + ' lámina(s)' : '') + '</b>' + (k.hoja ? '<br><small>🗺️ ' + esc(k.hoja) + '</small>' : '') + '<br><small>Para: ' + esc(k.maquina_ids.map(i => nombreMaq[i] + (k.reparto[i] != null ? ' (' + n(k.reparto[i]) + ')' : ''))
+          .concat(k.otro ? [k.otro + (k.otro_laminas != null ? ' (' + n(k.otro_laminas) + ')' : '')] : []).join(', ')) +
         (k.operario ? ' · ' + esc(k.operario) : '') + (k.nota ? ' · ' + esc(k.nota) : '') + '</small><br>' +
         (k.detallado ? '<small class="lam-ok">✔ ' + (k.piezas ? n(k.piezas) + ' piezas anotadas' : 'Láminas repartidas') + '</small>' : '<small class="lam-falta">⏳ Falta anotar las láminas o las piezas</small>') + '</div>' +
         '<div class="lam-acciones"><button class="inv-btn ' + (k.detallado ? 'suave' : 'primario') + '" type="button">' + (k.detallado ? '✏️ Corregir / ＋ piezas' : '✏️ Completar') + '</button>' +
