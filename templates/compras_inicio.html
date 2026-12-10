@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set k = cuenta %}
+<div class="inv">
+  <div class="v-titulo">
+    <div>
+      <h1>Hola{% if nombre %}, {{ nombre }}{% endif %} 👋</h1>
+      <p class="inv-sub">Compras: lo que hay que pedir, las órdenes y lo que falta por llegar.</p>
+    </div>
+  </div>
+
+  {% include "_compras_tabs.html" %}
+
+  <div class="v-grandes">
+    <a class="v-grande" href="/compras/solicitudes">
+      <span class="ico">🛒</span>
+      <span><b>Por comprar</b><small>{% if k.pedir %}{{ k.pedir }} por pedir{% if k.necesarias %} · {{ k.necesarias }} necesarias{% endif %}{% else %}Nada pendiente por pedir{% endif %}</small></span>
+    </a>
+    <a class="v-grande claro" href="/compras/ordenes">
+      <span class="ico">📄</span>
+      <span><b>Órdenes de compra</b><small>{% if k.borradores or k.abiertas %}{{ k.borradores }} en borrador · {{ k.abiertas }} esperando que llegue{% else %}No hay órdenes abiertas{% endif %}</small></span>
+    </a>
+  </div>
+
+  <div class="v-seccion">Pendiente</div>
+  <div class="v-pend">
+    <a href="/compras/solicitudes?ver=pedir" class="{{ 'rojo' if k.necesarias else ('ojo' if k.pedir else '') }}">
+      <span><b>Pendiente por pedir</b><small>{% if k.necesarias %}{{ k.necesarias }} marcadas como necesarias{% else %}Solicitudes sin orden de compra{% endif %}</small></span>
+      <span class="n">{{ k.pedir }}</span></a>
+    <a href="/compras/ordenes" class="{{ 'ojo' if k.borradores else '' }}">
+      <span><b>Órdenes en borrador</b><small>Para revisar y aprobar</small></span><span class="n">{{ k.borradores }}</span></a>
+    <a href="/compras/solicitudes?ver=llegar">
+      <span><b>Pendiente por llegar</b><small>Pedido al proveedor, todavía no llega</small></span><span class="n">{{ k.llegar }}</span></a>
+    <a href="/compras/solicitudes?ver=pedir" class="{{ 'ojo' if k.bajos else '' }}">
+      <span><b>Bajo el mínimo sin pedir</b><small>Sugerencias del inventario</small></span><span class="n">{{ k.bajos }}</span></a>
+  </div>
+
+  <div class="v-seccion">Consultar</div>
+  <div class="v-mas">
+    <a href="/compras/proveedores">🏢 Proveedores</a>
+    <a href="/compras/solicitudes?ver=llego">✅ Lo que ya llegó</a>
+    <a href="/compras/ordenes?ver=cerradas">📁 Órdenes recibidas y anuladas</a>
+    <a href="/compras/solicitudes/excel">⬇ Excel de solicitudes</a>
+    {% if request.session.get("role") in ("admin", "inventario", "compras") %}<a href="/inventario">📦 Inventario</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

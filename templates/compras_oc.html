@@ -5,7 +5,7 @@
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      <a class="volver" href="/compras/ordenes">&larr; Órdenes de compra</a>
+      <a class="v-migas" href="/compras/ordenes">&larr; Órdenes de compra</a>
       <h1>📄 OC {{ oc.id }} · {{ oc.proveedor.nombre }}</h1>
       <p class="inv-sub">
         <span class="chip {{ {'borrador':'gris','aprobada':'azul','parcial':'ambar','recibida':'verde','anulada':'rojo'}[oc.estado] }}">{{ ESTADOS_OC[oc.estado] }}</span>
@@ -140,17 +140,17 @@
   if (g) g.onclick = async () => { const r = await guardar(); if (r.ok) location.reload(); else err(r.error); };
   const ap = $('btnAprobar');
   if (ap) ap.onclick = async () => {
-    if (!confirm('¿Aprobar la orden de compra? Después no se puede cambiar.')) return;
+    if (!await preguntar('¿Aprobar la orden de compra? Después no se puede cambiar.')) return;
     let r = await guardar(); if (!r.ok) return err(r.error);
     r = await invPost('/compras/ordenes/{{ oc.id }}/aprobar', {});
     if (!r.ok) return err(r.error);
     const dev = (r.datos && r.datos.devueltos) || [];
-    if (dev.length) alert('Lo que no alcanzó en esta orden volvió a «Pendiente por pedir»:' + dev.map(x => '\n• ' + x).join(''));
+    avisarDespues(dev.length ? '✓ Orden aprobada. Lo que no alcanzó volvió a «Pendiente por pedir»:' + dev.map(x => '\n• ' + x).join('') : '✓ Orden aprobada');
     location.reload();
   };
   const an = $('btnAnular');
   if (an) an.onclick = async () => {
-    if (!confirm('¿Anular esta orden? Lo que tenía vuelve a «Por comprar».')) return;
+    if (!await preguntar('¿Anular esta orden? Lo que tenía vuelve a «Por comprar».')) return;
     const r = await invPost('/compras/ordenes/{{ oc.id }}/anular', {}); if (r.ok) location.reload(); else err(r.error);
   };
   document.querySelectorAll('.btnQuitar').forEach(b => b.onclick = async () => {
@@ -159,7 +159,7 @@
   });
   document.querySelectorAll('.btnNoLlega').forEach(b => b.onclick = async () => {
     const llego = b.dataset.llego;
-    if (!confirm('«' + b.dataset.nombre + '» no va a llegar de este proveedor.\n\n' +
+    if (!await preguntar('«' + b.dataset.nombre + '» no va a llegar de este proveedor.\n\n' +
                  (llego ? 'Ya llegaron ' + llego + ': la orden queda con eso y lo que falta vuelve a «Pendiente por pedir».'
                         : 'Sale de la orden y vuelve a «Pendiente por pedir» para pedírselo a otro.') + '\n\n¿Seguir?')) return;
     const r = await invPost('/compras/ordenes/{{ oc.id }}/linea/' + b.closest('.linea').dataset.id + '/no_llega', {});
@@ -171,7 +171,7 @@
     cambioLinea = b.closest('.linea').dataset.id;
     $('cPidieron').textContent = b.dataset.nombre;
     $('cMat').value = ''; $('cNombre').value = ''; $('cError').textContent = '';
-    $('dlgCambio').showModal(); $('cMat').focus();
+    abrirPanel($('dlgCambio')); $('cMat').focus();
   });
   async function cambiar(datos) {
     if ($('btnGuardar')) { const g = await guardar(); if (!g.ok) return $('cError').textContent = g.error; }
@@ -183,9 +183,9 @@
     if (!o) return $('cError').textContent = 'Escoja la referencia de la lista (escriba y toque la opción)';
     cambiar({ material_id: o.dataset.id });
   };
-  if ($('cCrear')) $('cCrear').onclick = () => {
+  if ($('cCrear')) $('cCrear').onclick = async () => {
     if (!$('cNombre').value.trim()) return $('cError').textContent = 'Escriba el nombre de la referencia que se consiguió';
-    if (!confirm('Se crea «' + $('cNombre').value.trim() + '» en el inventario con 0 en bodega. ¿Seguir?')) return;
+    if (!await preguntar('Se crea «' + $('cNombre').value.trim() + '» en el inventario con 0 en bodega. ¿Seguir?')) return;
     cambiar({ nombre: $('cNombre').value, categoria: $('cCategoria').value, unidad: $('cUnidad').value });
   };
   const ag = $('btnAgregar');
@@ -199,8 +199,8 @@
   document.querySelectorAll('.adjuntar').forEach(inp => inp.onchange = async () => {
     const fd = new FormData(); [...inp.files].forEach(f => fd.append('archivos', f));
     const r = await invForm('/compras/recepciones/' + inp.dataset.id + '/archivos', fd);
-    if (!r.ok) return alert(r.error);
-    if (r.datos.avisos && r.datos.avisos.length) alert('Revise:\n• ' + r.datos.avisos.join('\n• '));
+    if (!r.ok) return avisar(r.error);
+    if (r.datos.avisos && r.datos.avisos.length) avisar('Revise:\n• ' + r.datos.avisos.join('\n• '));
     location.reload();
   });
 })();

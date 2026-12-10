@@ -164,10 +164,27 @@ def _nit(texto) -> str:
     return re.sub(r"\D", "", str(texto or "").split("-")[0])
 
 
-@router.get("/compras")
+@router.get("/compras", response_class=HTMLResponse)
 def inicio_compras(request: Request):
+    """Inicio de compras: lo pendiente y las secciones en tarjetas grandes."""
     _permitido(request)
-    return RedirectResponse("/compras/solicitudes", 303)
+    conn, c = _conn()
+    todas = _solicitudes(c, "s.estado = 'pendiente' OR o.estado IN ('borrador','aprobada','parcial')")
+    c.execute("SELECT estado, COUNT(*) FROM compras_oc WHERE estado IN ('borrador','aprobada','parcial') GROUP BY estado")
+    ocs = dict(c.fetchall())
+    c.execute("""SELECT COUNT(*) FROM inv_materiales i
+        WHERE COALESCE(i.activo, TRUE) AND i.stock_minimo IS NOT NULL AND i.stock <= i.stock_minimo
+          AND NOT EXISTS (SELECT 1 FROM compras_solicitudes s WHERE s.material_id = i.id AND s.estado = 'pendiente')
+          AND NOT EXISTS (SELECT 1 FROM compras_oc_lineas l JOIN compras_oc o ON o.id = l.oc_id
+                          WHERE l.material_id = i.id AND o.estado IN ('borrador','aprobada','parcial') AND l.recibido < l.cantidad)""")
+    bajos = c.fetchone()[0]
+    conn.close()
+    cuenta = {"pedir": sum(1 for x in todas if x["estado"] == "pedir"),
+              "necesarias": sum(1 for x in todas if x["estado"] == "pedir" and x["prioridad"] == "necesaria"),
+              "llegar": sum(1 for x in todas if x["estado"] == "llegar"),
+              "borradores": ocs.get("borrador", 0), "abiertas": ocs.get("aprobada", 0) + ocs.get("parcial", 0), "bajos": bajos}
+    nombre = (str(request.session.get("username") or "").split(".")[0] or "").capitalize()
+    return _plantilla(request, "compras_inicio.html", {"cuenta": cuenta, "nombre": nombre, "pestana": "inicio"})
 
 
 # ===================== Solicitudes =====================

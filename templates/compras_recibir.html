@@ -4,7 +4,7 @@
 <div class="inv">
   <div class="inv-cabeza">
     <div>
-      <a class="volver" href="/compras/ordenes/{{ oc.id }}">&larr; OC {{ oc.id }}</a>
+      <a class="v-migas" href="/compras/ordenes/{{ oc.id }}">&larr; OC {{ oc.id }}</a>
       <h1>📥 Llegó material · OC {{ oc.id }}</h1>
       <p class="inv-sub">{{ oc.proveedor.nombre }}. Revise cuánto llegó de cada material contra la remisión o factura; lo que guarde entra al inventario.</p>
     </div>
@@ -72,8 +72,9 @@
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href]');
     if (!a || !cambios || guardando || a.target === '_blank') return;
-    if (confirm('Todavía no ha guardado la llegada: si se sale, no queda registrada ni entra al inventario.\n\n¿Salir de todas formas?')) cambios = false;
-    else e.preventDefault();
+    e.preventDefault();
+    preguntar('Todavía no ha guardado la llegada: si se sale, no queda registrada ni entra al inventario.\n\n¿Salir de todas formas?', 'Sí, salir', 'Quedarme')
+      .then(ok => { if (ok) { cambios = false; location.href = a.href; } });
   }, true);
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtNum = n => (Math.round(n * 100) / 100).toString().replace('.', ',');

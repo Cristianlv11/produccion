@@ -2,6 +2,7 @@
 
 {% block content %}
 <div class="inv">
+  <a class="v-migas" href="/compras">&larr; Inicio</a>
   <div class="inv-cabeza">
     <div>
       <h1>🛒 Solicitudes de compra</h1>
@@ -208,7 +209,7 @@
   function abrir(nombre) {
     $('solMat').value = nombre || ''; $('solCant').value = ''; $('solMotivo').value = nombre ? 'Bajo el mínimo' : '';
     $('solNota').value = ''; $('solPrioridad').value = 'necesaria'; $('solError').textContent = '';
-    $('dlg').showModal(); (nombre ? $('solCant') : $('solMat')).focus();
+    abrirPanel($('dlg')); (nombre ? $('solCant') : $('solMat')).focus();
   }
   $('btnAgregar').onclick = () => abrir('');
   document.querySelectorAll('.btnBajo').forEach(b => b.onclick = () => abrir(b.dataset.nombre));
@@ -222,15 +223,15 @@
   });
   document.querySelectorAll('.btnDescartar').forEach(b => b.onclick = async ev => {
     ev.preventDefault();
-    if (!confirm('¿Descartar esta solicitud de compra?')) return;
+    if (!await preguntar('¿Descartar esta solicitud de compra?')) return;
     const r = await invPost('/compras/solicitudes/' + b.dataset.id + '/descartar', {});
-    if (r.ok) b.closest('.fila').remove(); else alert(r.error);
+    if (r.ok) b.closest('.fila').remove(); else avisar(r.error);
   });
   document.querySelectorAll('.btnBodega').forEach(b => b.onclick = async ev => {
     ev.preventDefault(); ev.stopPropagation();
-    if (!confirm('Sale de bodega: ' + b.dataset.texto + '.\n\nNo se compra: se descuenta del inventario y a don Carlos le llega aviso para entregarlo. ¿Seguir?')) return;
+    if (!await preguntar('Sale de bodega: ' + b.dataset.texto + '.\n\nNo se compra: se descuenta del inventario y a don Carlos le llega aviso para entregarlo. ¿Seguir?')) return;
     const r = await invPost('/compras/solicitudes/' + b.dataset.id + '/de_bodega', {});
-    if (r.ok) location.reload(); else alert(r.error);
+    if (r.ok) location.reload(); else avisar(r.error);
   });
   const btnOC = $('btnOC');
   if (btnOC) btnOC.onclick = async () => {
@@ -254,7 +255,7 @@
     $('vUnir').textContent = cambio ? 'Cambiar por esa' : 'Unir a ese material';
     $('vTexto').textContent = b.dataset.texto;
     $('vMat').value = ''; $('vNombre').value = b.dataset.texto; $('vError').textContent = '';
-    $('dlgVinc').showModal(); $('vMat').focus();
+    abrirPanel($('dlgVinc')); $('vMat').focus();
   };
   document.querySelectorAll('.btnVincular').forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); abrirVinc(b, false); });
   document.querySelectorAll('.btnCambiar').forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); abrirVinc(b, true); });
@@ -267,7 +268,7 @@
   };
   $('vCrear').onclick = async () => {
     if (!$('vNombre').value.trim()) { $('vError').textContent = 'Escriba el nombre del material'; return; }
-    if (!confirm('Se crea «' + $('vNombre').value.trim() + '» en el inventario con 0 en bodega. A don Carlos le llega un aviso. ¿Seguir?')) return;
+    if (!await preguntar('Se crea «' + $('vNombre').value.trim() + '» en el inventario con 0 en bodega. A don Carlos le llega un aviso. ¿Seguir?')) return;
     const r = await invPost('/compras/solicitudes/' + vincId + '/vincular', { nombre: $('vNombre').value, categoria: $('vCategoria').value, unidad: $('vUnidad').value, cambio: vCambio });
     if (r.ok) location.reload(); else $('vError').textContent = r.error;
   };
@@ -278,7 +279,7 @@
     if (!ids.length) { $('errorAgregar').textContent = 'Marque lo que va a agregar a la orden'; return; }
     const oc = $('ocAgregar').value;
     if (!oc) { $('errorAgregar').textContent = 'Escoja la orden'; return; }
-    if (!confirm('Se agregan ' + ids.length + ' a la ' + $('ocAgregar').selectedOptions[0].textContent + '. ¿Seguir?')) return;
+    if (!await preguntar('Se agregan ' + ids.length + ' a la ' + $('ocAgregar').selectedOptions[0].textContent + '. ¿Seguir?')) return;
     btnAg.disabled = true;
     const r = await invPost('/compras/ordenes/' + oc + '/agregar', { solicitudes: ids });
     if (r.ok) location.href = '/compras/ordenes/' + oc; else { $('errorAgregar').textContent = r.error; btnAg.disabled = false; }
@@ -313,7 +314,7 @@
   let X = null;  // {hojas, piezas, materiales}
   $('btnSubirExcel').onclick = () => {
     $('xPaso1').hidden = false; $('xPaso2').hidden = true; $('xArchivo').value = ''; $('xError1').textContent = '';
-    $('dlgXls').showModal();
+    abrirPanel($('dlgXls'));
   };
   $('xLeer').onclick = async () => {
     const f = $('xArchivo').files[0];

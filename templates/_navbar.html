@@ -59,6 +59,7 @@
         {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "compras" %}
+        {{ item("/compras", "Inicio", none) }}
         {{ item("/compras/solicitudes", "Por comprar", none) }}
         {{ item("/compras/ordenes", "Órdenes de compra", ["/compras/ordenes"]) }}
         {{ item("/compras/proveedores", "Proveedores", none) }}

@@ -2,6 +2,7 @@
 
 {% block content %}
 <div class="inv">
+  <a class="v-migas" href="/compras">&larr; Inicio</a>
   <div class="inv-cabeza">
     <div>
       <h1>🏢 Proveedores</h1>
@@ -57,7 +58,7 @@
     $('titulo').textContent = p ? 'Editar proveedor' : 'Proveedor nuevo';
     $('pNombre').value = p ? p.nombre : ''; $('pNit').value = p ? p.nit : ''; $('pTel').value = p ? p.telefono : '';
     $('pCorreo').value = p ? p.correo : ''; $('pContacto').value = p ? p.contacto : ''; $('pNota').value = p ? p.nota : '';
-    $('pError').textContent = ''; $('dlg').showModal(); $('pNombre').focus();
+    $('pError').textContent = ''; abrirPanel($('dlg')); $('pNombre').focus();
   }
   const n = $('btnNuevo'); if (n) n.onclick = () => abrir(null);
   const arch = $('archivoProv');
@@ -65,9 +66,9 @@
     if (!arch.files.length) return;
     const enviar = async probar => { const fd = new FormData(); fd.append('archivo', arch.files[0]); if (probar) fd.append('probar', '1'); return invForm('/compras/proveedores/importar', fd); };
     const p = await enviar(true);
-    if (!p.ok) { alert(p.error); arch.value = ''; return; }
+    if (!p.ok) { avisar(p.error); arch.value = ''; return; }
     const d = p.datos;
-    if (!confirm(`En el archivo hay ${d.filas} proveedores.
+    if (!await preguntar(`En el archivo hay ${d.filas} proveedores.
 
 • Nuevos: ${d.nuevos}
 • Ya existían (se completan sus datos): ${d.actualizados}${d.omitidos ? '\n• No se cargan (clientes o inactivos): ' + d.omitidos : ''}
@@ -76,7 +77,7 @@ Columnas reconocidas: ${d.columnas.join(', ')}
 
 ¿Cargarlos?`)) { arch.value = ''; return; }
     const r = await enviar(false);
-    if (r.ok) location.reload(); else { alert(r.error); arch.value = ''; }
+    if (r.ok) location.reload(); else { avisar(r.error); arch.value = ''; }
   };
   document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(JSON.parse(b.dataset.p)));
   $('formProv').addEventListener('submit', async e => {
