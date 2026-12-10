@@ -2,15 +2,10 @@
 
 {% block content %}
 <div class="inv">
-  <div class="inv-cabeza">
-    <div>
-      <h1>👥 Clientes</h1>
-      <p class="inv-sub">Clientes, distribuidores y prospectos. Para cotizar solo hace falta el nombre; el NIT, la dirección y el municipio salen en la cotización.</p>
-    </div>
-    <div class="inv-acciones">
-      <button class="inv-btn primario" id="btnNuevo">＋ Cliente</button>
-      <label class="inv-btn suave" style="cursor:pointer">⬆ Subir desde Excel<input type="file" id="archivo" accept=".xlsx" hidden></label>
-    </div>
+  <a class="v-migas" href="/ventas">&larr; Inicio</a>
+  <div class="v-titulo">
+    <h1>👥 Clientes</h1>
+    <div class="inv-acciones"><a class="inv-btn primario" href="/ventas/clientes/nuevo">＋ Cliente nuevo</a></div>
   </div>
 
   {% include "_ventas_tabs.html" %}
@@ -27,45 +22,16 @@
       <div class="inv-mat-nombre">{{ x.nombre }}</div>
       <div class="inv-mat-nota">{% if x.nit %}NIT {{ x.nit }} · {% endif %}{{ [x.municipio, x.departamento]|select|join(', ') }}
         {% if x.telefono %}<br>📞 {{ x.telefono }}{% endif %}{% if x.correo %}<br>✉️ {{ x.correo }}{% endif %}{% if x.direccion %}<br>{{ x.direccion }}{% endif %}</div>
-      <button class="inv-btn suave btnEditar" data-c='{{ x|tojson }}'>✏️ Editar</button>
+      <a class="inv-btn suave" href="/ventas/clientes/{{ x.id }}">✏️ Editar</a>
     </div>
     {% endfor %}
   </div>
+  <div class="barra-acc" style="margin-top:22px"><label class="inv-btn suave" style="cursor:pointer">⬆ Subir clientes desde Excel<input type="file" id="archivo" accept=".xlsx" hidden></label></div>
 </div>
 
-<dialog class="inv-dialog" id="dlg">
-  <form method="dialog" id="formC">
-    <h2 id="titulo">Cliente</h2>
-    <label>Nombre o empresa<input id="cNombre" required></label>
-    <div class="fila2"><label>NIT o cédula<input id="cNit"></label><label>Teléfono<input id="cTel" inputmode="tel"></label></div>
-    <label>Dirección<input id="cDir"></label>
-    <div class="fila2"><label>Municipio<input id="cMun"></label><label>Departamento<input id="cDep"></label></div>
-    <div class="fila2"><label>Correo<input id="cCorreo" type="email"></label><label>Contacto<input id="cCont"></label></div>
-    <label>Tipo<select id="cTipo"><option value="cliente">Cliente</option><option value="distribuidor">Distribuidor</option><option value="prospecto">Prospecto</option></select></label>
-    <label>Nota<input id="cNota"></label>
-    <div class="error" id="cError"></div>
-    <div class="botones"><button type="button" class="inv-btn suave" onclick="this.closest('dialog').close()">Cancelar</button>
-      <button type="submit" class="inv-btn primario">Guardar</button></div>
-  </form>
-</dialog>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
-  let id = null;
-  const campos = { cNombre: 'nombre', cNit: 'nit', cTel: 'telefono', cDir: 'direccion', cMun: 'municipio', cDep: 'departamento', cCorreo: 'correo', cCont: 'contacto', cTipo: 'tipo', cNota: 'nota' };
-  function abrir(c) {
-    id = c ? c.id : null; $('titulo').textContent = c ? 'Editar cliente' : 'Cliente nuevo';
-    Object.entries(campos).forEach(([el, k]) => $(el).value = c ? (c[k] || '') : (k === 'tipo' ? 'cliente' : ''));
-    $('cError').textContent = ''; $('dlg').showModal(); $('cNombre').focus();
-  }
-  $('btnNuevo').onclick = () => abrir(null);
-  document.querySelectorAll('.btnEditar').forEach(b => b.onclick = () => abrir(JSON.parse(b.dataset.c)));
-  $('formC').addEventListener('submit', async e => {
-    e.preventDefault();
-    const d = { id }; Object.entries(campos).forEach(([el, k]) => d[k] = $(el).value);
-    const r = await invPost('/ventas/clientes', d);
-    if (r.ok) location.reload(); else $('cError').textContent = r.error;
-  });
   const arch = $('archivo');
   arch.onchange = async () => {
     if (!arch.files.length) return;

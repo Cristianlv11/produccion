@@ -56,11 +56,10 @@
         {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "ventas" %}
-        {{ item("/ventas", "Cotizaciones y ventas", ["/ventas/cotizacion"]) }}
-        {{ item("/ventas/clientes", "Clientes", none) }}
-        {{ item("/ventas/proyeccion", "Proyección", none) }}
-        {{ item("/ventas/precios", "Lista de precios", none) }}
-        {{ item("/terminados", "Terminados", none) }}
+        {{ item("/ventas", "Inicio", ["/ventas/proyeccion"]) }}
+        {{ item("/ventas/cotizaciones", "Cotizaciones", ["/ventas/cotizacion"]) }}
+        {{ item("/ventas/clientes", "Clientes", ["/ventas/clientes/"]) }}
+        {{ item("/ventas/precios", "Precios", ["/ventas/precios/"]) }}
         {{ item("/avisos", "🔔 Avisos", ["/avisos"]) }}<span class="avisos-n" hidden></span>
         <a href="/logout" class="menu-salir">Salir</a>
         {% elif request and request.session.get("role") == "compras" %}

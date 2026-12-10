@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="inv v-forma">
+  <a class="v-migas" href="/ventas/precios">&larr; Lista de precios</a>
+  <div class="v-titulo"><h1>{{ '✏️ ' ~ p.referencia if p else '＋ Producto nuevo' }}</h1></div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <section class="v-paso">
+    <h2><span class="num">1</span> Producto</h2>
+    <div class="rejilla">
+      <label class="campo">Referencia<input id="pRef" required placeholder="TDC-450" value="{{ p.referencia if p else '' }}"></label>
+      <label class="campo">Categoría<input id="pCat" value="{{ p.categoria if p else '' }}"></label>
+      <label class="campo" style="grid-column: 1 / -1">Descripción (así sale en la cotización)<input id="pNom" required value="{{ p.nombre if p else '' }}"></label>
+      <label class="campo" style="grid-column: 1 / -1">Variante<input id="pVar" placeholder="Camisa en cobre · con motor" value="{{ p.variante if p else '' }}"></label>
+    </div>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">2</span> Precio</h2>
+    <div class="rejilla">
+      <label class="campo">Precio de lista con IVA<input id="pPrecio" inputmode="decimal" required value="{{ p.precio_lista|int if p else '' }}"></label>
+      <label class="campo">IVA<select id="pIva">{% for k, v in IVAS.items() %}<option value="{{ k }}" {{ 'selected' if (p.iva if p else 'excluido') == k else '' }}>{{ v[0] }}</option>{% endfor %}</select></label>
+    </div>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">3</span> Producción</h2>
+    <label class="campo">Producto en producción (así cada venta se vuelve orden)<select id="pMaq"><option value="">— No pasa por producción —</option>
+      {% for m in maquinas %}<option value="{{ m[0] }}" {{ 'selected' if p and p.maquina_id == m[0] else '' }}>{{ m[1] }}</option>{% endfor %}</select></label>
+    <label style="display:flex; gap:8px; align-items:center; margin-top:10px"><input type="checkbox" id="pOpc" style="width:22px;height:22px" {{ 'checked' if p and p.armado_opcional else '' }}> Unas se envían armadas y otras desarmadas: solo pasa a producción si ventas marca «armada»</label>
+    {% if p %}<label style="display:flex; gap:8px; align-items:center; margin-top:10px; color:#b91c1c"><input type="checkbox" id="pQuitar" style="width:22px;height:22px"> Quitar de la lista</label>{% endif %}
+  </section>
+
+  <div class="v-pie">
+    <span class="error" id="pError"></span>
+    <a class="inv-btn suave" href="/ventas/precios">Cancelar</a>
+    <button class="inv-btn primario" id="btnGuardar">💾 Guardar producto</button>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  $('btnGuardar').onclick = async () => {
+    const r = await invPost('/ventas/precios', { id: {{ (p.id if p else none)|tojson }}, referencia: $('pRef').value, categoria: $('pCat').value, nombre: $('pNom').value,
+      variante: $('pVar').value, precio_lista: String(numCo($('pPrecio').value)), iva: $('pIva').value, maquina_id: $('pMaq').value,
+      armado_opcional: $('pOpc').checked, quitar: $('pQuitar') ? $('pQuitar').checked : false });
+    if (r.ok) location.href = '/ventas/precios'; else $('pError').textContent = r.error;
+  };
+})();
+</script>
+{% endblock %}

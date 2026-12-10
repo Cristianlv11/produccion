@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set c = cuenta %}
+<div class="inv">
+  <div class="v-titulo">
+    <div>
+      <h1>Hola{% if nombre %}, {{ nombre }}{% endif %} 👋</h1>
+      <p class="inv-sub">¿Qué quiere hacer hoy?</p>
+    </div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <div class="v-grandes">
+    <a class="v-grande" href="/ventas/cotizacion/nueva?tipo=pedido">
+      <span class="ico">📦</span>
+      <span><b>Subir un pedido</b><small>{{ 'El cliente ya compró: Lina lo revisa y lo pasa a producción' if not puede_pasar else 'El cliente ya compró: va a producción' }}</small></span>
+    </a>
+    <a class="v-grande claro" href="/ventas/cotizacion/nueva">
+      <span class="ico">🧾</span>
+      <span><b>Hacer una cotización</b><small>Con la lista de precios, para mandarla en PDF</small></span>
+    </a>
+  </div>
+
+  <div class="v-seccion">Pendiente</div>
+  <div class="v-pend">
+    <a href="/ventas/cotizaciones?ver=pedidos" class="{{ 'ojo' if c.pedidos else '' }}">
+      <span><b>Pedidos por confirmar</b><small>{{ 'Revisarlos y pasarlos a producción' if puede_pasar else 'Esperando que Lina los revise' }}</small></span>
+      <span class="n">{{ c.pedidos }}</span></a>
+    <a href="/ventas/cotizaciones?ver=abiertas">
+      <span><b>Cotizaciones abiertas</b><small>{{ pesos(valor_abiertas) }}</small></span><span class="n">{{ c.abiertas }}</span></a>
+    <a href="/ventas/cotizaciones?ver=ventas" class="{{ 'ojo' if por_programar else '' }}">
+      <span><b>Ventas en curso</b><small>{% if por_programar %}{{ por_programar }} esperando producción{% else %}{{ en_produccion }} en producción{% endif %}</small></span>
+      <span class="n">{{ c.ventas }}</span></a>
+    <a href="/ventas/cotizaciones?ver=ventas" class="{{ 'rojo' if despachos_atrasados else ('ojo' if listas else '') }}">
+      <span><b>Listas para despachar</b><small>{% if despachos_atrasados %}{{ despachos_atrasados }} despacho{{ 's' if despachos_atrasados > 1 }} atrasado{{ 's' if despachos_atrasados > 1 }}{% elif por_recoger %}{{ por_recoger }} pendiente{{ 's' if por_recoger > 1 }} de recogida{% else %}Ya terminadas en planta{% endif %}</small></span>
+      <span class="n">{{ listas }}</span></a>
+  </div>
+
+  <div class="v-seccion">Consultar</div>
+  <div class="v-mas">
+    <a href="/ventas/clientes">👥 Clientes</a>
+    <a href="/ventas/precios">🏷️ Lista de precios</a>
+    <a href="/ventas/cotizaciones?ver=despachadas">✅ Despachadas</a>
+    <a href="/terminados">🏭 Terminados en planta</a>
+    <a href="/seguimiento">📦 Seguimiento</a>
+    <a href="/ventas/proyeccion">📈 Proyección</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set pedido = q.tipo == 'pedido' %}
+<div class="inv v-forma">
+  <a class="v-migas" href="/ventas/cotizacion/{{ q.id }}">&larr; {{ 'Pedido' if pedido else 'Cotización' }} N.º {{ q.numero }}</a>
+  <div class="v-titulo">
+    <div>
+      <h1>{{ '✔ Confirmar el pedido' if pedido else '✔ El cliente aceptó' }}</h1>
+      <p class="inv-sub">{{ q.cliente.nombre if q.cliente else '' }} · {{ pesos2(q.totales.total) }}. Al confirmar le llega a producción para programarlo.</p>
+    </div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <section class="v-paso">
+    <h2><span class="num">1</span> ¿Para cuándo debe estar lista en planta?</h2>
+    <label class="campo">Fecha<input id="vEntrega" type="date" value="{{ q.fecha_entrega or entrega_sugerida }}" required></label>
+    <div class="barra-acc" style="margin:8px 0 0; gap:6px">
+      {% for n, f in plazos.items() %}<button type="button" class="inv-btn suave plazo" data-fecha="{{ f }}" style="min-height:40px">En {{ n }} días</button>{% endfor %}
+    </div>
+    <small style="color:var(--inv-gris)">Días hábiles. Maquinaria normal: 5. Proyectos: según materiales y producción. El despacho se acuerda aparte con el cliente.</small>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">2</span> Prioridad y pago</h2>
+    <div class="rejilla">
+      <label class="campo">Prioridad para producción<select id="vPrioridad">
+        {% for k, n in prioridades.items() %}<option value="{{ k }}" {{ 'selected' if (q.prioridad or 'media') == k else '' }}>{{ n }}</option>{% endfor %}
+      </select></label>
+      <label class="campo">Forma de pago<input id="vPago" list="dlPago" value="{{ q.forma_pago }}"></label>
+      <label class="campo">Anticipo recibido ($)<input id="vAnticipo" inputmode="decimal" value="{{ q.anticipo|int if q.anticipo else '' }}"></label>
+      <label class="campo" style="display:flex; gap:8px; align-items:center; align-self:end; min-height:44px"><input type="checkbox" id="vCredito" style="width:22px;height:22px" {{ 'checked' if q.credito else '' }}> Tiene crédito</label>
+    </div>
+    <datalist id="dlPago"><option value="DE CONTADO"><option value="70% ANTICIPADO 30% AL DESPACHO"><option value="50% ANTICIPADO 50% AL DESPACHO"><option value="CRÉDITO 30 DÍAS"></datalist>
+    <label class="campo" style="margin-top:10px">Nota para producción (opcional)<input id="vNota" placeholder="Ej.: con motor, entregar en bodega del cliente" value="{{ q.venta_nota or '' }}"></label>
+  </section>
+
+  <div class="v-pie">
+    <span class="error" id="vError"></span>
+    <a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}">Cancelar</a>
+    <button class="inv-btn primario" id="btnConfirmar">{{ '✔ Confirmar pedido' if pedido else '✔ Pasar a venta' }}</button>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  document.querySelectorAll('.plazo').forEach(b => b.onclick = () => { $('vEntrega').value = b.dataset.fecha; });
+  $('btnConfirmar').onclick = async () => {
+    $('vError').textContent = '';
+    const r = await invPost('/ventas/cotizacion/{{ q.id }}/venta', { fecha_entrega: $('vEntrega').value, forma_pago: $('vPago').value,
+      anticipo: $('vAnticipo').value ? String(numCo($('vAnticipo').value)) : '', credito: $('vCredito').checked, venta_nota: $('vNota').value,
+      prioridad: $('vPrioridad').value });
+    if (r.ok) location.href = '/ventas/cotizacion/{{ q.id }}'; else $('vError').textContent = r.error;
+  };
+})();
+</script>
+{% endblock %}

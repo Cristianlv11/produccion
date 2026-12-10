@@ -316,19 +316,20 @@ def _resumen_produccion(lineas):
 
 # ===================== Lista =====================
 
-@router.get("/ventas", response_class=HTMLResponse)
-def ver_ventas(request: Request, ver: str = "abiertas"):
-    _permitido(request)
-    conn, c = _conn()
+GRUPOS = ("pedidos", "abiertas", "ventas", "despachadas", "perdidas")
+
+
+def _todas(c):
+    """Todas las cotizaciones y pedidos (las últimas 500) con su grupo: pedidos por confirmar, cotizaciones abiertas, ventas…"""
     c.execute("""SELECT q.id, q.numero, q.fecha, q.estado, cl.nombre, cl.municipio, q.fecha_entrega, q.despachada, q.valor_transporte,
-                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por
+                        COALESCE(q.tipo, 'cotizacion'), q.despacho_espera, q.despacho_fecha, q.solicitado_por, q.creado_por
                  FROM ventas_cotizaciones q LEFT JOIN ventas_clientes cl ON cl.id = q.cliente_id ORDER BY q.numero DESC LIMIT 500""")
     todas = []
     for r in c.fetchall():
         lineas = _estado_lineas(c, r[0])
         t = totales(lineas, r[8] or 0)
         prod = _resumen_produccion(lineas) if r[3] == "venta" else ""
-        grupo = ("abiertas" if r[3] == "abierta" else "perdidas" if r[3] == "perdida" else
+        grupo = (("pedidos" if r[9] == "pedido" else "abiertas") if r[3] == "abierta" else "perdidas" if r[3] == "perdida" else
                  "despachadas" if r[7] else "ventas")
         todas.append({"id": r[0], "numero": r[1], "fecha": r[2].strftime("%d/%m/%Y"), "estado": r[3], "cliente": r[4] or "(sin cliente)",
                       "municipio": r[5] or "", "entrega": r[6].strftime("%d/%m/%Y") if r[6] else "",
@@ -337,22 +338,52 @@ def ver_ventas(request: Request, ver: str = "abiertas"):
                       "maquinas": sum(l["cantidad"] for l in lineas if l["maquina_id"]), "grupo": grupo,
                       "tipo": r[9], "espera": r[10] or "", "despacho_fecha": r[11].strftime("%d/%m/%Y") if r[11] else "",
                       "despacho_atrasado": bool(r[11] and r[11] < date.today() and not r[7] and r[3] == "venta"),
-                      "solicitado_por": r[12] or "",
+                      "solicitado_por": r[12] or "", "creado_por": _nombre_corto(r[13]),
                       "resumen": ", ".join(f"{l['cantidad']} {l['referencia'] or l['descripcion'][:25]}" for l in lineas[:4])})
+    return todas
+
+
+def _nombre_corto(usuario) -> str:
+    """«lina.ventas» → «Lina»."""
+    return (str(usuario or "").split(".")[0].split(" ")[0] or "").capitalize()
+
+
+def _resumen(todas):
+    cuenta = {g: sum(1 for x in todas if x["grupo"] == g) for g in GRUPOS}
+    return {"cuenta": cuenta,
+            "valor_abiertas": sum((x["total"] for x in todas if x["grupo"] == "abiertas"), Decimal(0)),
+            "valor_ventas": sum((x["total"] for x in todas if x["grupo"] == "ventas"), Decimal(0)),
+            "por_programar": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "programar"),
+            "en_produccion": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "produccion"),
+            "listas": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "lista"),
+            "despachos_atrasados": sum(1 for x in todas if x["despacho_atrasado"]),
+            "por_recoger": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "lista" and x["espera"] == RECOGIDA),
+            "recogida": RECOGIDA}
+
+
+@router.get("/ventas", response_class=HTMLResponse)
+def inicio_ventas(request: Request):
+    """Inicio de ventas: lo que se puede hacer, en tarjetas grandes, y lo que está pendiente."""
+    _permitido(request)
+    conn, c = _conn()
+    todas = _todas(c)
+    puede = _puede_pasar(c, request)
     conn.close()
-    cuenta = {g: sum(1 for x in todas if x["grupo"] == g) for g in ("abiertas", "ventas", "despachadas", "perdidas")}
-    if ver not in cuenta:
-        ver = "abiertas"
-    abiertas = [x for x in todas if x["grupo"] == "abiertas"]
-    return _plantilla(request, "ventas_lista.html", {
-        "lista": [x for x in todas if x["grupo"] == ver], "ver": ver, "cuenta": cuenta, "pestana": "cotizaciones",
-        "valor_abiertas": sum((x["total"] for x in abiertas), Decimal(0)),
-        "valor_ventas": sum((x["total"] for x in todas if x["grupo"] == "ventas"), Decimal(0)),
-        "por_programar": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "programar"),
-        "listas": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "lista"),
-        "despachos_atrasados": sum(1 for x in todas if x["despacho_atrasado"]),
-        "por_recoger": sum(1 for x in todas if x["grupo"] == "ventas" and x["produccion"] == "lista" and x["espera"] == RECOGIDA),
-        "recogida": RECOGIDA})
+    return _plantilla(request, "ventas_inicio.html", {**_resumen(todas), "pestana": "inicio", "puede_pasar": puede,
+                                                      "nombre": _nombre_corto(request.session.get("username"))})
+
+
+@router.get("/ventas/cotizaciones", response_class=HTMLResponse)
+def ver_ventas(request: Request, ver: str = ""):
+    _permitido(request)
+    conn, c = _conn()
+    todas = _todas(c)
+    conn.close()
+    resumen = _resumen(todas)
+    if ver not in GRUPOS:
+        ver = "pedidos" if resumen["cuenta"]["pedidos"] else "abiertas"
+    return _plantilla(request, "ventas_lista.html", {**resumen, "lista": [x for x in todas if x["grupo"] == ver], "ver": ver,
+                                                     "pestana": "cotizaciones"})
 
 
 # ===================== Cotización =====================
@@ -468,6 +499,32 @@ async def guardar_cotizacion(request: Request):
                      + f"\n{URL_APP}/ventas", excepto=usuario)
     conn.close()
     return {"ok": True, "id": cot_id}
+
+
+@router.get("/ventas/cotizacion/{cot_id}/confirmar", response_class=HTMLResponse)
+def pantalla_confirmar(request: Request, cot_id: int):
+    """El cliente aceptó (o se confirma el pedido): fecha, prioridad y pago, en su propia pantalla."""
+    _permitido(request)
+    conn, c = _conn()
+    q = _cotizacion(c, cot_id)
+    puede = _puede_pasar(c, request)
+    conn.close()
+    if q["estado"] != "abierta" or not puede:
+        return RedirectResponse(f"/ventas/cotizacion/{cot_id}", 303)
+    return _plantilla(request, "ventas_confirmar.html", {
+        "q": q, "pestana": "cotizaciones", "entrega_sugerida": _dias_habiles(date.today(), 5),
+        "plazos": {n: _dias_habiles(date.today(), n).isoformat() for n in (5, 10, 15, 20)}})
+
+
+@router.get("/ventas/cotizacion/{cot_id}/corregir", response_class=HTMLResponse)
+def pantalla_corregir(request: Request, cot_id: int):
+    _permitido(request)
+    conn, c = _conn()
+    q = _cotizacion(c, cot_id)
+    conn.close()
+    if q["estado"] != "venta" or q["despachada"]:
+        return RedirectResponse(f"/ventas/cotizacion/{cot_id}", 303)
+    return _plantilla(request, "ventas_corregir.html", {"q": q, "pestana": "cotizaciones"})
 
 
 @router.post("/ventas/cotizacion/{cot_id}/venta")
@@ -750,6 +807,18 @@ def ver_clientes(request: Request, buscar: str = ""):
     return _plantilla(request, "ventas_clientes.html", {"clientes": clientes, "buscar": buscar, "pestana": "clientes"})
 
 
+@router.get("/ventas/clientes/{cid}", response_class=HTMLResponse)
+def pantalla_cliente(request: Request, cid: str):
+    """Cliente nuevo o editar cliente, en su propia pantalla."""
+    _permitido(request)
+    conn, c = _conn()
+    cliente = next((x for x in _clientes(c) if str(x["id"]) == cid), None) if cid.isdigit() else None
+    conn.close()
+    if cid != "nuevo" and not cliente:
+        return RedirectResponse("/ventas/clientes", 303)
+    return _plantilla(request, "ventas_cliente.html", {"cliente": cliente, "pestana": "clientes"})
+
+
 @router.post("/ventas/clientes")
 async def guardar_cliente(request: Request):
     _permitido(request)
@@ -866,6 +935,20 @@ def ver_precios(request: Request):
     maquinas = c.fetchall()
     conn.close()
     return _plantilla(request, "ventas_precios.html", {"productos": productos, "maquinas": maquinas, "pestana": "precios"})
+
+
+@router.get("/ventas/precios/{pid}", response_class=HTMLResponse)
+def pantalla_producto(request: Request, pid: str):
+    """Producto nuevo o editar producto de la lista de precios, en su propia pantalla."""
+    _permitido(request)
+    conn, c = _conn()
+    producto = next((x for x in _productos(c) if str(x["id"]) == pid), None) if pid.isdigit() else None
+    c.execute("SELECT id, nombre FROM maquinas ORDER BY nombre")
+    maquinas = c.fetchall()
+    conn.close()
+    if pid != "nuevo" and not producto:
+        return RedirectResponse("/ventas/precios", 303)
+    return _plantilla(request, "ventas_producto.html", {"p": producto, "maquinas": maquinas, "pestana": "precios"})
 
 
 @router.post("/ventas/precios")

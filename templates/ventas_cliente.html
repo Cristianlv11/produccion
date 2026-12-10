@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set x = cliente or {} %}
+<div class="inv v-forma">
+  <a class="v-migas" href="/ventas/clientes">&larr; Clientes</a>
+  <div class="v-titulo"><h1>{{ '✏️ ' ~ x.nombre if cliente else '＋ Cliente nuevo' }}</h1></div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <section class="v-paso">
+    <h2><span class="num">1</span> Datos del cliente</h2>
+    <div class="rejilla">
+      <label class="campo" style="grid-column: 1 / -1">Nombre o empresa<input id="cNombre" value="{{ x.nombre or '' }}" required></label>
+      <label class="campo">NIT o cédula<input id="cNit" value="{{ x.nit or '' }}"></label>
+      <label class="campo">Teléfono<input id="cTel" inputmode="tel" value="{{ x.telefono or '' }}"></label>
+      <label class="campo">Municipio<input id="cMun" value="{{ x.municipio or '' }}"></label>
+      <label class="campo">Departamento<input id="cDep" value="{{ x.departamento or '' }}"></label>
+      <label class="campo" style="grid-column: 1 / -1">Dirección<input id="cDir" value="{{ x.direccion or '' }}"></label>
+    </div>
+    <small style="color:var(--inv-gris)">Para cotizar solo hace falta el nombre; el NIT, la dirección y el municipio salen en la cotización.</small>
+  </section>
+
+  <section class="v-paso">
+    <h2><span class="num">2</span> Contacto y tipo</h2>
+    <div class="rejilla">
+      <label class="campo">Correo<input id="cCorreo" type="email" value="{{ x.correo or '' }}"></label>
+      <label class="campo">Persona de contacto<input id="cCont" value="{{ x.contacto or '' }}"></label>
+      <label class="campo">Tipo<select id="cTipo">
+        {% for k, t in [("cliente", "Cliente"), ("distribuidor", "Distribuidor"), ("prospecto", "Prospecto")] %}<option value="{{ k }}" {{ 'selected' if (x.tipo or 'cliente') == k else '' }}>{{ t }}</option>{% endfor %}
+      </select></label>
+      <label class="campo">Nota<input id="cNota" value="{{ x.nota or '' }}"></label>
+    </div>
+  </section>
+
+  <div class="v-pie">
+    <span class="error" id="cError"></span>
+    <a class="inv-btn suave" href="/ventas/clientes">Cancelar</a>
+    <button class="inv-btn primario" id="btnGuardar">💾 Guardar cliente</button>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const campos = { cNombre: 'nombre', cNit: 'nit', cTel: 'telefono', cDir: 'direccion', cMun: 'municipio', cDep: 'departamento', cCorreo: 'correo', cCont: 'contacto', cTipo: 'tipo', cNota: 'nota' };
+  $('btnGuardar').onclick = async () => {
+    const d = { id: {{ (cliente.id if cliente else none)|tojson }} };
+    Object.entries(campos).forEach(([el, k]) => d[k] = $(el).value);
+    const r = await invPost('/ventas/clientes', d);
+    if (r.ok) location.href = '/ventas/clientes'; else $('cError').textContent = r.error;
+  };
+})();
+</script>
+{% endblock %}

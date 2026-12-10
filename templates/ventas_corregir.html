@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% set pedido = q.tipo == 'pedido' %}
+<div class="inv v-forma">
+  <a class="v-migas" href="/ventas/cotizacion/{{ q.id }}">&larr; {{ 'Pedido' if pedido else 'Venta' }} N.º {{ q.numero }}</a>
+  <div class="v-titulo">
+    <div>
+      <h1>✏️ Corregir {{ 'pedido' if pedido else 'venta' }} N.º {{ q.numero }}</h1>
+      <p class="inv-sub">Vuelve a borrador para que lo corrija; después lo confirma otra vez. Mientras tanto producción no lo ve. Queda anotado en el historial.</p>
+    </div>
+  </div>
+
+  {% include "_ventas_tabs.html" %}
+
+  <section class="v-paso">
+    <label class="campo">¿Qué hay que corregir?<input id="cMotivo" required placeholder="Ej.: era sin motor; cambió la cantidad" autofocus></label>
+  </section>
+
+  <div class="v-pie">
+    <span class="error" id="cError"></span>
+    <a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}">Cancelar</a>
+    <button class="inv-btn primario" id="btnCorregir">✏️ Corregir</button>
+  </div>
+</div>
+<script>
+document.getElementById('btnCorregir').onclick = async () => {
+  const r = await invPost('/ventas/cotizacion/{{ q.id }}/estado', { accion: 'corregir', motivo: document.getElementById('cMotivo').value });
+  if (r.ok) location.href = '/ventas/cotizacion/{{ q.id }}'; else document.getElementById('cError').textContent = r.error;
+};
+</script>
+{% endblock %}

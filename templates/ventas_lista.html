@@ -2,41 +2,31 @@
 
 {% block content %}
 <div class="inv">
-  <div class="inv-cabeza">
-    <div>
-      <h1>🧾 Cotizaciones y ventas</h1>
-      <p class="inv-sub">Cotice con la lista de precios, o suba de una vez el pedido si el cliente no pidió cotización: le llega a producción para programarlo.</p>
-    </div>
+  <a class="v-migas" href="/ventas">&larr; Inicio</a>
+  <div class="v-titulo">
+    <h1>🧾 Cotizaciones y pedidos</h1>
     <div class="inv-acciones">
-      <a class="inv-btn suave" href="/ventas/cotizacion/nueva">＋ Nueva cotización</a>
-      <a class="inv-btn primario" href="/ventas/cotizacion/nueva?tipo=pedido">＋ Nuevo pedido</a>
+      <a class="inv-btn suave" href="/ventas/cotizacion/nueva">＋ Cotización</a>
+      <a class="inv-btn primario" href="/ventas/cotizacion/nueva?tipo=pedido">＋ Pedido</a>
     </div>
   </div>
 
   {% include "_ventas_tabs.html" %}
 
-  <div class="inv-resumen">
-    <div class="inv-dato"><small>Cotizaciones abiertas</small><b>{{ pesos(valor_abiertas) }}</b></div>
-    <div class="inv-dato"><small>Ventas por despachar</small><b>{{ pesos(valor_ventas) }}</b></div>
-    <div class="inv-dato {{ 'aviso' if por_programar else '' }}"><small>Esperando producción</small><b>{{ por_programar }}</b></div>
-    <div class="inv-dato {{ 'aviso' if listas else '' }}"><small>Listas para despachar</small><b>{{ listas }}</b>{% if por_recoger %}<small>{{ por_recoger }} pendiente{{ 's' if por_recoger > 1 else '' }} de recogida</small>{% endif %}</div>
-    {% if despachos_atrasados %}<div class="inv-dato aviso"><small>Despachos atrasados</small><b>{{ despachos_atrasados }}</b></div>{% endif %}
-  </div>
-
   <div class="inv-chips">
-    <a class="{{ 'activo' if ver == 'abiertas' else '' }}" href="?ver=abiertas">Abiertas ({{ cuenta.abiertas }})</a>
-    <a class="{{ 'activo' if ver == 'ventas' else '' }}" href="?ver=ventas">Ventas en curso ({{ cuenta.ventas }})</a>
-    <a class="{{ 'activo' if ver == 'despachadas' else '' }}" href="?ver=despachadas">Despachadas ({{ cuenta.despachadas }})</a>
-    <a class="{{ 'activo' if ver == 'perdidas' else '' }}" href="?ver=perdidas">No se dieron ({{ cuenta.perdidas }})</a>
+    {% for g, t in [("pedidos", "Pedidos por confirmar"), ("abiertas", "Cotizaciones abiertas"), ("ventas", "Ventas en curso"), ("despachadas", "Despachadas"), ("perdidas", "No se dieron")] %}
+    {% if g != "pedidos" or cuenta.pedidos or ver == "pedidos" %}
+    <a class="{{ 'activo' if ver == g else '' }}" href="?ver={{ g }}">{{ t }} ({{ cuenta[g] }})</a>
+    {% endif %}{% endfor %}
   </div>
 
-  {% if not lista %}<div class="vacio">{{ {'abiertas': 'No hay cotizaciones abiertas. Toque «＋ Nueva cotización» o «＋ Nuevo pedido».', 'ventas': 'No hay ventas en curso.', 'despachadas': 'Todavía no hay ventas despachadas.', 'perdidas': 'Ninguna.'}[ver] }}</div>{% endif %}
+  {% if not lista %}<div class="vacio">{{ {'pedidos': 'No hay pedidos por confirmar.', 'abiertas': 'No hay cotizaciones abiertas. Toque «＋ Cotización».', 'ventas': 'No hay ventas en curso.', 'despachadas': 'Todavía no hay ventas despachadas.', 'perdidas': 'Ninguna.'}[ver] }}</div>{% endif %}
   <div class="inv-lista">
     {% for x in lista %}
     <a class="inv-mat" href="/ventas/cotizacion/{{ x.id }}" style="text-decoration:none;color:inherit">
       <div class="inv-mat-top"><span class="cod">{{ 'Pedido' if x.tipo == 'pedido' else 'N.º' }} {{ x.numero }}</span><span>{{ x.fecha }}</span></div>
       <div class="inv-mat-nombre">{{ x.cliente }}{% if x.municipio %} <small style="color:var(--inv-gris)">· {{ x.municipio }}</small>{% endif %}</div>
-      <div class="inv-mat-nota">{{ x.resumen }}{% if x.solicitado_por %} · 🙋 {{ x.solicitado_por }}{% endif %}</div>
+      <div class="inv-mat-nota">{{ x.resumen }}{% if x.solicitado_por %} · 🙋 {{ x.solicitado_por }}{% endif %}{% if x.creado_por %} · subido por {{ x.creado_por }}{% endif %}</div>
       <div class="inv-mat-stock"><b style="font-size:1.4rem">{{ pesos(x.total) }}</b></div>
       <div>
         {% if x.grupo == 'ventas' %}
