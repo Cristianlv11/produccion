@@ -677,15 +677,39 @@ async def cambiar_estado(request: Request, cot_id: int):
     return {"ok": True, "id": cot_id}
 
 
+def _firma_cotizacion(cot_id: int) -> str:
+    """Firma para abrir la hoja de una cotización fuera de la app (en Chrome) sin iniciar sesión."""
+    import hashlib
+    import hmac
+    import os
+    clave = (os.getenv("SECRET_KEY") or "sin-clave").encode()
+    return hmac.new(clave, f"cotizacion:{cot_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+@router.get("/cotizacion_pdf/{cot_id}", response_class=HTMLResponse)
+def cotizacion_publica(request: Request, cot_id: int, t: str = ""):
+    """La misma hoja de impresión, abierta en Chrome desde la app con un enlace firmado (solo esa cotización)."""
+    import hmac
+    if not hmac.compare_digest(t, _firma_cotizacion(cot_id)):
+        raise HTTPException(status_code=404, detail="Enlace no válido")
+    return _hoja_cotizacion(request, cot_id, None)
+
+
 @router.get("/ventas/cotizacion/{cot_id}/imprimir", response_class=HTMLResponse)
 def imprimir_cotizacion(request: Request, cot_id: int):
     _permitido(request)
+    # http:// para que la app lo abra afuera, en Chrome (Railway lo pasa a https)
+    externo = str(request.base_url).replace("https://", "http://").rstrip("/") + f"/cotizacion_pdf/{cot_id}?t={_firma_cotizacion(cot_id)}"
+    return _hoja_cotizacion(request, cot_id, externo)
+
+
+def _hoja_cotizacion(request: Request, cot_id: int, enlace_externo):
     conn, c = _conn()
     q = _cotizacion(c, cot_id)
     conn.close()
     meses = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
     fecha = f"{q['fecha'].day} DE {meses[q['fecha'].month - 1]} DE {q['fecha'].year}"
-    return _plantilla(request, "ventas_imprimir.html", {"q": q, "empresa": EMPRESA, "fecha_larga": fecha})
+    return _plantilla(request, "ventas_imprimir.html", {"q": q, "empresa": EMPRESA, "fecha_larga": fecha, "enlace_externo": enlace_externo})
 
 
 # ===================== Producción =====================
