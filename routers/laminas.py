@@ -338,6 +338,23 @@ def _pagina(request: Request, vista: str):
 
 
 @router.get("/laminas", response_class=HTMLResponse)
+def inicio_laminas(request: Request):
+    """Inicio de láminas: lo de todos los días en tarjetas grandes y lo pendiente."""
+    _permitido(request)
+    conn, c = _conn()
+    cortes = _cortes(c)
+    ordenes = _ordenes_abiertas(c)
+    nesteos = _nesteos(c)
+    conn.commit()
+    conn.close()
+    cuenta = {"sin_detalle": sum(1 for k in cortes if not k["detallado"]), "maquinas_orden": sum(ordenes.values()),
+              "nesteos": sum(1 for x in nesteos if x.get("activo")),
+              "nesteos_sin_base": sum(1 for x in nesteos if x.get("activo") and not x.get("maquinas_base"))}
+    return request.app.state.templates.TemplateResponse(request=request, name="laminas_inicio.html",
+                                                        context={"request": request, "cuenta": cuenta, "vista": "inicio"})
+
+
+@router.get("/laminas/falta", response_class=HTMLResponse)
 def ver_faltantes(request: Request):
     return _pagina(request, "falta")
 

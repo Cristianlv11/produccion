@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block content %}
+<link rel="stylesheet" href="/static/inventario.css?v=20261210c">
+{% set k = cuenta %}
+<div class="inv">
+  <div class="v-titulo">
+    <div>
+      <h1>📄 Láminas</h1>
+      <p class="inv-sub">Lo que se corta en la láser, lo que se pliega y lo que falta para las máquinas.</p>
+    </div>
+  </div>
+
+  {% include "_laminas_abajo.html" %}
+
+  <div class="v-grandes">
+    <a class="v-grande" href="/laminas/corte">
+      <span class="ico">🔥</span>
+      <span><b>Corte láser</b><small>Cortar una hoja del nesteo u otro corte{% if k.sin_detalle %} · {{ k.sin_detalle }} por completar{% endif %}</small></span>
+    </a>
+    <a class="v-grande claro" href="/laminas/plegado">
+      <span class="ico">📐</span>
+      <span><b>Plegado</b><small>Lo que se pliega pasa de «cortadas» a «plegadas»</small></span>
+    </a>
+  </div>
+
+  <div class="v-seccion">Pendiente</div>
+  <div class="v-pend">
+    <a href="/laminas/falta" class="{{ 'ojo' if k.maquinas_orden else '' }}">
+      <span><b>¿Qué falta?</b><small>Láminas y piezas para las {{ k.maquinas_orden }} máquinas de las órdenes abiertas</small></span><span class="n">→</span></a>
+    <a href="/laminas/corte" class="{{ 'ojo' if k.sin_detalle else '' }}">
+      <span><b>Cortes por completar</b><small>Falta anotar las láminas o las piezas</small></span><span class="n">{{ k.sin_detalle }}</span></a>
+    <a href="/laminas/nesteos" class="{{ 'ojo' if k.nesteos_sin_base else '' }}">
+      <span><b>Nesteos sin «para cuántas máquinas»</b><small>De {{ k.nesteos }} nesteos activos</small></span><span class="n">{{ k.nesteos_sin_base }}</span></a>
+  </div>
+
+  <div class="v-seccion">Catálogo y consulta</div>
+  <div class="v-mas">
+    <a href="/laminas/nesteos">🗺️ Nesteos</a>
+    <a href="/laminas/consumo">📄 Láminas por máquina</a>
+    <a href="/laminas/piezas">🧩 Piezas por máquina</a>
+    <a href="/laminas/historial">🕑 Historial</a>
+  </div>
+</div>
+{% endblock %}

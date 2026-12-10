@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 
 {% block content %}
-<link rel="stylesheet" href="/static/inventario.css?v=20261210b">
+<link rel="stylesheet" href="/static/inventario.css?v=20261210c">
+<script src="/static/paneles.js?v=20261210c"></script>
 <style>
   .lam-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 18px; }
   .lam-tabs a { padding:10px 16px; border-radius:999px; background:#eef2ee; color:#1f2937; text-decoration:none; font-weight:600; }
@@ -50,7 +51,7 @@
   .lam-nest { display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; padding:10px 0; border-bottom:1px solid #f1f5f9; }
   .lam-nest.inactivo { opacity:.55; }
   .lam-aviso { color:#b45309; font-weight:600; }
-  #dlgHoja { width:min(980px, 96vw); }
+  #dlgHoja:not(.panel) { width:min(980px, 96vw); }
   @media (max-width: 640px) { .lam-tabla .ocultar-cel { display:none; } .lam-sal { grid-template-columns:1fr 84px; } .lam-sal .esperado { display:none; } }
 </style>
 
@@ -58,6 +59,7 @@
                   "piezas": ("🧩", "Piezas por máquina"), "consumo": ("📄", "Láminas por máquina"), "nesteos": ("🗺️", "Nesteos"),
                   "historial": ("🕑", "Historial")} %}
 <div class="inv">
+  <a class="v-migas" href="/laminas">&larr; Láminas</a>
   <div class="inv-cabeza">
     <div>
       <h1>{{ titulos[vista][0] }} Láminas · {{ titulos[vista][1] }}</h1>
@@ -88,11 +90,7 @@
     </div>
   </div>
 
-  <nav class="lam-tabs" aria-label="Secciones de láminas">
-    {% for clave, href in [("falta", "/laminas"), ("corte", "/laminas/corte"), ("plegado", "/laminas/plegado"), ("consumo", "/laminas/consumo"), ("piezas", "/laminas/piezas"), ("nesteos", "/laminas/nesteos"), ("historial", "/laminas/historial")] %}
-    <a href="{{ href }}" {% if vista == clave %}class="activo" aria-current="page"{% endif %}>{{ titulos[clave][0] }} {{ titulos[clave][1] }}</a>
-    {% endfor %}
-  </nav>
+  {% include "_laminas_abajo.html" %}
 
   {% if not piezas and not consumo and vista not in ('historial', 'nesteos') %}
   <div class="inv-vacio" style="margin-bottom:16px">
@@ -476,7 +474,7 @@
     piezasCorte();
     if (k && k.otro_laminas != null) $('kReparto').querySelector('[data-maq="otro"]').value = k.otro_laminas;
     if (k) [...$('kReparto').querySelectorAll('input')].forEach(i => { const v = k.reparto[i.dataset.maq]; if (v != null) i.value = v; });
-    $('dlgCorte').showModal();
+    abrirPanel($('dlgCorte'));
   }
   $('kTipo').addEventListener('input', piezasCorte);
   $('kMaquinas').addEventListener('change', piezasCorte);
@@ -506,7 +504,7 @@
         (k.detallado ? '' : '<button class="inv-btn suave" type="button" aria-label="Borrar">🗑️</button>') + '</div>';
       const b = d.querySelectorAll('button');
       b[0].onclick = () => abrirCorte(k);
-      if (b[1]) b[1].onclick = async () => { if (!confirm('¿Borrar este corte?')) return; const r = await post('/laminas/corte/' + k.id + '/borrar', {}); if (r.ok) location.reload(); else alert(r.error); };
+      if (b[1]) b[1].onclick = async () => { if (!await preguntar('¿Borrar este corte?')) return; const r = await post('/laminas/corte/' + k.id + '/borrar', {}); if (r.ok) location.reload(); else avisar(r.error); };
       l.appendChild(d);
     });
   }
@@ -519,7 +517,7 @@
       : '<p class="sub">Esta máquina no tiene piezas que se plieguen en el catálogo.</p>';
   }
   function abrirPlegado(mid) {
-    $('gMaquina').innerHTML = opcionesMaq(false, mid); $('gError').textContent = ''; piezasPlegado(); $('dlgPlegado').showModal();
+    $('gMaquina').innerHTML = opcionesMaq(false, mid); $('gError').textContent = ''; piezasPlegado(); abrirPanel($('dlgPlegado'));
   }
   $('gMaquina').addEventListener('change', piezasPlegado);
   $('formPlegado').addEventListener('submit', async e => {
@@ -551,7 +549,7 @@
     $('pNombre').value = p ? p.nombre : ''; $('pMaterial').value = p ? p.material : ''; $('pCalibre').value = p ? p.calibre : '';
     $('pPor').value = p ? p.por_maquina : 1; $('pPliega').checked = p ? p.se_pliega : true; $('pNota').value = p ? p.nota : '';
     $('pCortadas').value = p ? p.cortadas : ''; $('pPlegadas').value = p ? p.plegadas : ''; $('pQuitar').checked = false;
-    $('pQuitar').parentElement.style.display = p ? 'flex' : 'none'; $('pError').textContent = ''; $('dlgPieza').showModal();
+    $('pQuitar').parentElement.style.display = p ? 'flex' : 'none'; $('pError').textContent = ''; abrirPanel($('dlgPieza'));
   }
   $('formPieza').addEventListener('submit', async e => {
     e.preventDefault();
@@ -585,7 +583,7 @@
         '</tbody></table></div>';
       const b = d.querySelectorAll('.lam-acciones button');
       b[0].onclick = () => abrirPieza(null, m.id);
-      b[1].onclick = () => { ensambleMaq = m.id; $('eMaquina').textContent = m.nombre; $('eError').textContent = ''; $('dlgEnsamble').showModal(); };
+      b[1].onclick = () => { ensambleMaq = m.id; $('eMaquina').textContent = m.nombre; $('eError').textContent = ''; abrirPanel($('dlgEnsamble')); };
       d.querySelectorAll('.editar').forEach(x => x.onclick = () => abrirPieza(PIEZAS.find(p => p.id == x.dataset.id)));
       cont.appendChild(d);
     });
@@ -611,7 +609,7 @@
     $('cMaquina').innerHTML = opcionesMaq(true, k ? k.maquina_id : mid); $('cMaquina').disabled = !!k;
     $('cTipo').value = k ? k.tipo : ''; $('cTipo').readOnly = !!k; $('cPor').value = k ? k.por_maquina : '';
     $('cCortadas').value = k ? k.cortadas : ''; $('cConteo').style.display = k ? '' : 'none'; $('cError').textContent = '';
-    $('dlgConsumo').showModal();
+    abrirPanel($('dlgConsumo'));
   }
   $('formConsumo').addEventListener('submit', async e => {
     e.preventDefault();
@@ -649,7 +647,7 @@
         '</tbody></table></div>';
       const b = d.querySelectorAll('.lam-acciones button');
       b[0].onclick = () => abrirConsumo(null, m.id);
-      b[1].onclick = () => { ensambleMaq = m.id; $('eMaquina').textContent = m.nombre; $('eError').textContent = ''; $('dlgEnsamble').showModal(); };
+      b[1].onclick = () => { ensambleMaq = m.id; $('eMaquina').textContent = m.nombre; $('eError').textContent = ''; abrirPanel($('dlgEnsamble')); };
       d.querySelectorAll('.editar').forEach(x => x.onclick = () => abrirConsumo(consumoDe[m.id][x.dataset.i]));
       cont.appendChild(d);
     });
@@ -699,7 +697,7 @@
   function abrirHoja() {
     const maqs = MAQ.filter(m => nesteosDe[m.id]);
     $('hMaquina').innerHTML = maqs.map(m => '<option value="' + m.id + '">' + esc(m.nombre) + '</option>').join('');
-    $('hError').textContent = ''; nesteosDeMaquina(); $('dlgHoja').showModal();
+    $('hError').textContent = ''; nesteosDeMaquina(); abrirPanel($('dlgHoja'));
   }
   $('hMaquina').addEventListener('change', nesteosDeMaquina);
   $('hNesteo').addEventListener('change', hojasDeNesteo);
@@ -722,7 +720,7 @@
   let nesteoActual = null;
   function abrirNesteo(x) {
     nesteoActual = x; $('eNTitulo').textContent = x.nombre; $('eNBase').value = x.maquinas_base ?? ''; $('eNGrupo').value = x.grupo;
-    $('eNTipo').value = x.tipo; $('eNActivo').checked = x.activo; $('eNError').textContent = ''; $('dlgNesteo').showModal();
+    $('eNTipo').value = x.tipo; $('eNActivo').checked = x.activo; $('eNError').textContent = ''; abrirPanel($('dlgNesteo'));
   }
   $('formNesteo').addEventListener('submit', async e => {
     e.preventDefault();
@@ -730,7 +728,7 @@
     if (r.ok) location.reload(); else $('eNError').textContent = r.error;
   });
   $('eNBorrar').onclick = async () => {
-    if (!confirm('¿Quitar el nesteo «' + nesteoActual.nombre + '»? Las piezas ya cortadas conservan su conteo.')) return;
+    if (!await preguntar('¿Quitar el nesteo «' + nesteoActual.nombre + '»? Las piezas ya cortadas conservan su conteo.')) return;
     const r = await post('/laminas/nesteo/' + nesteoActual.id + '/borrar', {});
     if (r.ok) location.reload(); else $('eNError').textContent = r.error;
   };
@@ -770,14 +768,14 @@
     });
   }
 
-  if (VISTA === 'nesteos') { vistaNesteos(); $('btnNesteo').onclick = () => { $('nMaquina').innerHTML = opcionesMaq(true); $('nResultado').innerHTML = ''; $('nError').textContent = ''; $('dlgSubirNesteo').showModal(); }; }
+  if (VISTA === 'nesteos') { vistaNesteos(); $('btnNesteo').onclick = () => { $('nMaquina').innerHTML = opcionesMaq(true); $('nResultado').innerHTML = ''; $('nError').textContent = ''; abrirPanel($('dlgSubirNesteo')); }; }
   if (VISTA === 'corte' && $('btnHoja')) $('btnHoja').onclick = abrirHoja;
   if (VISTA === 'consumo') { vistaConsumo(); $('btnConsumo').onclick = () => abrirConsumo(null, maqsActivas[0] && maqsActivas[0].id);
-    $('btnSubirCostos').onclick = () => { $('xResultado').textContent = ''; $('xError').textContent = ''; $('dlgCostos').showModal(); }; }
+    $('btnSubirCostos').onclick = () => { $('xResultado').textContent = ''; $('xError').textContent = ''; abrirPanel($('dlgCostos')); }; }
   if (VISTA === 'falta') vistaFalta();
   if (VISTA === 'corte') { vistaCorte(); $('btnCorte').onclick = () => abrirCorte(null); }
   if (VISTA === 'plegado') { vistaPlegado(); $('btnPlegado').onclick = () => abrirPlegado(maqsConPiezas[0] && maqsConPiezas[0].id); }
-  if (VISTA === 'piezas') { vistaPiezas(); $('btnPieza').onclick = () => abrirPieza(null); $('btnSubir').onclick = () => { $('sResultado').textContent = ''; $('sError').textContent = ''; $('dlgSubir').showModal(); }; }
+  if (VISTA === 'piezas') { vistaPiezas(); $('btnPieza').onclick = () => abrirPieza(null); $('btnSubir').onclick = () => { $('sResultado').textContent = ''; $('sError').textContent = ''; abrirPanel($('dlgSubir')); }; }
 })();
 </script>
 {% endblock %}

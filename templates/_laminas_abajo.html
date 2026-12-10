@@ -1,0 +1,7 @@
+{# Láminas por niveles: Inicio (tarjetas) → cada sección. En el celular/tablet la barra lleva a lo de todos los días. #}
+<nav class="inv-abajo" aria-label="Secciones de láminas">
+  {% for clave, href, ico, texto in [("inicio", "/laminas", "🏠", "Inicio"), ("corte", "/laminas/corte", "🔥", "Corte"),
+                                     ("plegado", "/laminas/plegado", "📐", "Plegado"), ("falta", "/laminas/falta", "📋", "¿Qué falta?")] %}
+  <a href="{{ href }}" {% if vista == clave %}class="activo" aria-current="page"{% endif %}><span>{{ ico }}</span>{{ texto }}</a>
+  {% endfor %}
+</nav>

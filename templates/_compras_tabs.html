@@ -1,5 +1,6 @@
 {# Parte común de las páginas de compras: estilos del inventario, pestañas y ayudas de JS #}
-<link rel="stylesheet" href="/static/inventario.css?v=20261210b">
+<link rel="stylesheet" href="/static/inventario.css?v=20261210c">
+<script src="/static/paneles.js?v=20261210c"></script>
 {# Compras va por niveles: Inicio (tarjetas) → cada sección → cada orden en su pantalla. Sin ventanas emergentes. #}
 {% set secciones = [
   ("inicio", "/compras", "🏠", "Inicio"),
@@ -15,18 +16,7 @@
 </nav>
 {% endif %}
 <style>
-  /* Los formularios se abren dentro de la página, arriba, no como ventana encima */
-  .inv-dialog.panel { position: static; display: block; width: auto; max-width: none; margin: 0 0 16px; box-shadow: none;
-                      border: 2px solid var(--inv-verde); border-radius: 18px; background: #fff; color: inherit; }
-  .inv-dialog.panel:not([open]) { display: none; }
-  .c-pregunta { position: sticky; bottom: 12px; z-index: 30; background: #fff; border: 2px solid #f59e0b; border-radius: 16px; padding: 14px 16px;
-                box-shadow: 0 8px 24px rgba(0,0,0,.12); margin: 14px 0; display: grid; gap: 12px; white-space: pre-line; font-weight: 700; }
-  .c-pregunta .botones { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
-  .c-aviso { border-radius: 14px; padding: 12px 16px; font-weight: 800; margin-bottom: 12px; white-space: pre-line; }
-  .c-aviso.ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
-  .c-aviso.mal { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
   @media (max-width: 760px) {
-    .c-pregunta { bottom: 78px; }
     /* Orden de compra en el celular: el material arriba a lo ancho; cantidad, precio y botones debajo */
     .fila.linea { grid-template-columns: 1fr 1fr !important; }
     .fila.linea > span:first-child { grid-column: 1 / -1; }
@@ -67,42 +57,5 @@
   }
   // Número escrito a la colombiana («1.200,5») a número de JS
   function numCo(t) { t = String(t || '').trim(); if (/,/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); return parseFloat(t) || 0; }
-  // Abre un formulario dentro de la página, debajo del título (en lugar de una ventana encima)
-  function abrirPanel(dlg) {
-    const ancla = document.querySelector('.inv > .v-titulo, .inv > .inv-cabeza');
-    dlg.classList.add('panel');
-    if (ancla && dlg.previousElementSibling !== ancla) ancla.after(dlg);
-    if (!dlg.open) dlg.show();
-    dlg.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-  // Pregunta dentro de la página (Sí / No) en lugar de la ventana del navegador
-  function preguntar(texto, si = 'Sí, seguir', no = 'No') {
-    document.querySelectorAll('.c-pregunta').forEach(x => x.remove());
-    return new Promise(res => {
-      const d = document.createElement('div');
-      d.className = 'c-pregunta'; d.setAttribute('role', 'alertdialog');
-      d.innerHTML = '<div class="t"></div><div class="botones"><button type="button" class="inv-btn suave">' + no + '</button><button type="button" class="inv-btn primario">' + si + '</button></div>';
-      d.querySelector('.t').textContent = texto;
-      const [bNo, bSi] = d.querySelectorAll('button');
-      bNo.onclick = () => { d.remove(); res(false); };
-      bSi.onclick = () => { d.remove(); res(true); };
-      (document.querySelector('.inv') || document.body).appendChild(d);
-      d.scrollIntoView({ behavior: 'smooth', block: 'end' }); bSi.focus();
-    });
-  }
-  // Aviso arriba de la página (verde si salió bien, rojo si no)
-  function avisar(texto, bien = false) {
-    const inv = document.querySelector('.inv') || document.body;
-    const d = document.createElement('div');
-    d.className = 'c-aviso ' + (bien ? 'ok' : 'mal'); d.setAttribute('role', 'status'); d.textContent = texto;
-    inv.prepend(d); d.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    setTimeout(() => d.remove(), bien ? 6000 : 12000);
-  }
-  // Aviso que se muestra después de recargar la página
-  function avisarDespues(texto) { try { sessionStorage.setItem('cAviso', texto); } catch (e) {} }
-  document.addEventListener('DOMContentLoaded', () => {
-    let t = null; try { t = sessionStorage.getItem('cAviso'); sessionStorage.removeItem('cAviso'); } catch (e) {}
-    if (t) avisar(t, true);
-  });
   function pesosCo(n) { return '$' + Math.round(n).toLocaleString('es-CO'); }
 </script>
