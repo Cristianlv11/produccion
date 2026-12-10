@@ -909,7 +909,8 @@ COLUMNAS_CLIENTE = {
     "municipio": ("municipio", "ciudad"),
     "departamento": ("departamento", "depto", "dpto"),
     "correo": ("correo", "email", "e-mail", "mail"),
-    "contacto": ("contacto", "encargado", "propietario"),
+    "contacto": ("contacto", "nombres contacto", "encargado", "propietario"),
+    "dv": ("digito verificacion", "dv"),
 }
 
 
@@ -929,8 +930,10 @@ async def importar_clientes(request: Request, archivo: UploadFile = File(...), t
         m = {}
         for j, celda in enumerate(f):
             t = limpiar(str(celda or "")).lower()
+            if t.startswith("tipo de"):  # «Tipo de identificación» no es el NIT
+                continue
             for campo, claves in COLUMNAS_CLIENTE.items():
-                if campo not in m and any(t == k or t.startswith(k) for k in claves):
+                if campo not in m and any(t == k or t.startswith(k) for k in claves) and not (campo == "nombre" and "contacto" in t):
                     m[campo] = j
                     break
         if "nombre" in m:
@@ -940,8 +943,12 @@ async def importar_clientes(request: Request, archivo: UploadFile = File(...), t
         raise HTTPException(status_code=400, detail="No encontré la columna del nombre del cliente")
     tipo = tipo if tipo in ("cliente", "distribuidor", "prospecto") else "prospecto"
     conn, c = _conn()
-    c.execute("SELECT id, nombre FROM ventas_clientes")
-    existentes = {limpiar(n): i for i, n in c.fetchall()}
+    c.execute("SELECT id, nombre, nit FROM ventas_clientes")
+    existentes, por_nit = {}, {}
+    for i_, n_, t_ in c.fetchall():
+        existentes[limpiar(n_)] = i_
+        if re.sub(r"\D", "", str(t_ or "").split("-")[0]):
+            por_nit[re.sub(r"\D", "", str(t_ or "").split("-")[0])] = i_
     nuevos = actualizados = 0
     for f in filas[i + 1:]:
         d = {}
@@ -950,9 +957,14 @@ async def importar_clientes(request: Request, archivo: UploadFile = File(...), t
             if isinstance(v, float) and v.is_integer():
                 v = int(v)
             d[campo] = re.sub(r"\s+", " ", str(v)).strip()[:150] if v not in (None, "") else None
-        if not d.get("nombre"):
+        if not d.get("nombre") or d["nombre"].lower().startswith("procesado en"):  # pie del informe del programa contable
             continue
-        cid = existentes.get(limpiar(d["nombre"]))
+        if d.get("nit") and d.get("dv") and "-" not in d["nit"]:
+            d["nit"] = f'{d["nit"]}-{d["dv"]}'
+        if d.get("contacto") and limpiar(d["contacto"]) == limpiar(d["nombre"]):
+            d["contacto"] = None
+        nit_dig = re.sub(r"\D", "", str(d.get("nit") or "").split("-")[0])
+        cid = (por_nit.get(nit_dig) if nit_dig else None) or existentes.get(limpiar(d["nombre"]))
         if cid:
             c.execute("""UPDATE ventas_clientes SET nit=COALESCE(NULLIF(nit,''),%s), direccion=COALESCE(NULLIF(direccion,''),%s),
                          telefono=COALESCE(NULLIF(telefono,''),%s), municipio=COALESCE(NULLIF(municipio,''),%s),
