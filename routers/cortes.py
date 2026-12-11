@@ -890,7 +890,7 @@ def producto_en_proceso(cursor):
     for r in cursor.fetchall():
         orden = ordenes.setdefault(r[0], {
             "id": r[0], "etiqueta": etiqueta_orden(r[0], r[1], r[10]), "cantidad": r[2],
-            "porcentaje": float(r[3]), "etapas": [],
+            "porcentaje": float(r[3]), "etapas": [], "producto": r[1] or "",
         })
         orden["etapas"].append({
             "proceso": r[5], "actividad": r[7], "total": r[8] or 0, "hechas": r[9] or 0,
@@ -903,6 +903,17 @@ def producto_en_proceso(cursor):
             # Piezas que ya pasaron por esta etapa y esperan la siguiente
             etapa["en_espera"] = max(0, etapa["hechas"] - siguiente) if siguiente is not None else 0
         orden["en_proceso"] = sum(e["en_espera"] for e in etapas)
+        # Por proceso, para mostrarlo plegado; el nombre sin la máquina ("Pintura Despulpadora 2.5" → "Pintura")
+        procesos = {}
+        for e in etapas:
+            corto = re.sub(re.escape(orden["producto"]), "", e["proceso"], flags=re.I).strip(" ·-") if orden["producto"] else ""
+            p = procesos.setdefault(e["proceso"], {"nombre": corto or e["proceso"], "etapas": [], "hechas": 0, "total": 0, "espera": 0})
+            p["etapas"].append(e)
+            p["hechas"] += e["hechas"]; p["total"] += e["total"]; p["espera"] += e["en_espera"]
+        orden["procesos"] = list(procesos.values())
+        # Dónde se acumula más trabajo (para avisarlo arriba)
+        pico = max(etapas, key=lambda e: e["en_espera"]) if etapas else None
+        orden["cuello"] = pico["actividad"] if pico and pico["en_espera"] else ""
     return list(ordenes.values())
 
 
@@ -918,5 +929,7 @@ def vista_en_proceso(request: Request):
     finally:
         conn.close()
     return request.app.state.templates.TemplateResponse(
-        request=request, name="en_proceso.html", context={"request": request, "ordenes": ordenes}
+        request=request, name="en_proceso.html", context={
+            "request": request, "ordenes": ordenes, "vista": "en_proceso",
+            "produccion": request.session.get("role") in ("admin", "jefe_produccion")}
     )

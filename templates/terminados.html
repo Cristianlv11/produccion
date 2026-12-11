@@ -3,18 +3,39 @@
 {% block content %}
 {% set sin_tabs = rol != 'ventas' %}
 <div class="inv">
+  {% if produccion %}<a class="v-migas" href="/panel">&larr; Producción</a>{% endif %}
   <div class="inv-cabeza">
     <div>
       <h1>🏭 Terminados en planta</h1>
-      <p class="inv-sub">{% if puede_editar %}Lo que ya está fabricado y en planta: máquinas completas, bases, plataformas y otras partes.
-        Cuando termine algo, súmelo con ＋; cuando salga (despacho o se usa en otra máquina), réstelo con −. Lo que esté casi listo anótelo en «⏳ Casi listas» con lo que le falta.
-        Ventas lo ve para saber qué hay antes de dar una fecha.
+      <p class="inv-sub">{% if puede_editar %}Lo fabricado que está en planta. ＋ cuando entra, − cuando sale, ⏳ lo que está casi listo. Ventas lo consulta antes de dar una fecha.
         {% else %}Lo que producción ya tiene fabricado en planta. Lo actualiza producción; si algo no cuadra, pregúntele a Paula.{% endif %}</p>
     </div>
     {% if puede_editar %}<div class="inv-acciones"><button class="inv-btn primario" id="btnNuevo">＋ Agregar producto terminado</button></div>{% endif %}
   </div>
 
   {% include "_ventas_tabs.html" %}
+  {% if produccion %}{% include "_produccion_abajo.html" %}{% endif %}
+
+  {% if hay %}
+  <div class="v-pend term-resumen">
+    <div><span><b>Listas en planta</b><small>Todas las referencias</small></span><span class="n">{{ total }}</span></div>
+    <div class="{{ 'ojo' if total_casi else '' }}"><span><b>Casi listas</b><small>Les falta un paso o un insumo</small></span><span class="n">{{ total_casi }}</span></div>
+  </div>
+  {% endif %}
+
+  {% if en_camino %}
+  <h2 class="titulo2">📦 En camino (órdenes para stock)</h2>
+  <p class="inv-sub" style="margin:-4px 0 10px">Lo que se va empacando ya está sumado en la lista de abajo; al cerrar la orden entra lo que falte.</p>
+  <div class="tabla">
+    {% for o in en_camino %}
+    <{{ 'a' if produccion else 'div' }} class="fila term-camino" {% if produccion %}href="/panel/orden/{{ o.id }}"{% endif %}>
+      <span><b>{{ o.nombre }}</b><small>Orden {{ o.id }}{% if o.nota %} · {{ o.nota }}{% endif %}</small>
+        <span class="p-barra" aria-hidden="true" style="margin-top:6px"><i style="width:{{ (100 * o.listas / o.cantidad) if o.cantidad else 0 }}%"></i></span></span>
+      <span class="term-cant"><b>{{ o.listas }}<small style="display:inline;font-size:1rem"> / {{ o.cantidad }}</small></b><small>empacadas</small></span>
+    </{{ 'a' if produccion else 'div' }}>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {% if not hay %}
   <div class="vacio">Todavía no hay producto terminado registrado.{% if puede_editar %} Use «＋ Agregar producto terminado».{% endif %}</div>
@@ -66,6 +87,15 @@
   .casi-chip { white-space: normal; margin: 4px 0 2px; }
   .inv-dialog [hidden] { display: none !important; }
   .term-acc .inv-btn { min-width: 48px; font-size: 1.2rem; }
+  .term-resumen { margin-bottom: 6px; }
+  .term-resumen > div { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 14px 16px; border-radius: 16px;
+                        background: #fff; border: 1px solid var(--inv-borde); }
+  .term-resumen > div.ojo { background: #fffbeb; border-color: #fcd34d; }
+  .term-resumen b { display: block; } .term-resumen small { display: block; color: var(--inv-gris); }
+  .term-resumen .n { font-size: 1.9rem; font-weight: 800; color: var(--inv-verde); }
+  .term-resumen .ojo .n { color: #b45309; }
+  .term-camino { grid-template-columns: 1fr auto; text-decoration: none; color: inherit; }
+  .term-camino .p-barra { display: block; max-width: 320px; }
   @media (max-width: 560px) {
     .term-fila { grid-template-columns: 1fr auto; }
     .term-acc { grid-column: 1 / -1; justify-content: flex-end; }
@@ -128,7 +158,7 @@
     $('pNota').value = p ? p.nota : ''; $('pCant').value = '0'; $('pCasi').value = '0'; $('pFalta').value = ''; $('lFalta').hidden = true;
     $('pQuitar').checked = false;
     $('lCant').style.display = p ? 'none' : ''; $('lQuitar').style.display = p ? 'flex' : 'none';
-    $('pError').textContent = ''; $('dlgP').showModal();
+    $('pError').textContent = ''; abrirPanel($('dlgP')); $('pNombre').focus();
   }
   $('btnNuevo').onclick = () => abrir(null);
   $('pCasi').addEventListener('input', () => { $('lFalta').hidden = !(parseInt($('pCasi').value, 10) > 0); });
@@ -137,7 +167,7 @@
     e.preventDefault();
     const r = await invPost('/terminados/guardar', { id: pid, nombre: $('pNombre').value, categoria: $('pCat').value,
       nota: $('pNota').value, cantidad: $('pCant').value, casi: $('pCasi').value, falta: $('pFalta').value, quitar: $('pQuitar').checked });
-    if (r.ok) location.reload(); else $('pError').textContent = r.error;
+    if (r.ok) { avisarDespues('✓ Guardado'); location.reload(); } else $('pError').textContent = r.error;
   });
   document.querySelectorAll('.btnMover').forEach(b => b.onclick = () => {
     const entra = b.dataset.signo === '1';
@@ -150,7 +180,7 @@
     const casi = parseInt(b.dataset.casi || '0', 10);
     $('lDeCasi').hidden = !(entra && casi > 0); $('mDeCasi').checked = true;
     $('tDeCasi').textContent = 'Eran de las ' + casi + ' casi listas (se descuentan de ahí)';
-    $('dlgM').showModal();
+    abrirPanel($('dlgM')); $('mCant').focus();
   });
   $('formM').addEventListener('submit', async e => {
     e.preventDefault();
@@ -158,19 +188,19 @@
     if (!(n > 0)) { $('mError').textContent = 'Escriba cuántas (un número mayor que 0)'; return; }
     const r = await invPost('/terminados/' + mov.id + '/mover', { cambio: n * mov.signo, motivo: $('mMotivo').value, nota: $('mNota').value,
       de_casi: !$('lDeCasi').hidden && $('mDeCasi').checked });
-    if (r.ok) location.reload(); else $('mError').textContent = r.error;
+    if (r.ok) { avisarDespues((mov.signo > 0 ? '✓ Sumadas ' : '✓ Restadas ') + n); location.reload(); } else $('mError').textContent = r.error;
   });
   let cid = null;
   document.querySelectorAll('.btnCasi').forEach(b => b.onclick = () => {
     const p = JSON.parse(b.dataset.p); cid = p.id;
     $('tituloC').textContent = '⏳ Casi listas: ' + p.nombre;
     $('cCasi').value = p.casi; $('cFalta').value = p.falta; $('cError').textContent = '';
-    $('dlgC').showModal();
+    abrirPanel($('dlgC')); $('cCasi').focus();
   });
   $('formC').addEventListener('submit', async e => {
     e.preventDefault();
     const r = await invPost('/terminados/' + cid + '/casi', { casi: $('cCasi').value, falta: $('cFalta').value });
-    if (r.ok) location.reload(); else $('cError').textContent = r.error;
+    if (r.ok) { avisarDespues('✓ Casi listas guardadas'); location.reload(); } else $('cError').textContent = r.error;
   });
 })();
 </script>

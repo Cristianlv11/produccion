@@ -151,6 +151,10 @@ def ver_terminados(request: Request):
     except Exception:
         conn.rollback()
         sugerencias = []
+    # Lo que viene en camino: órdenes para stock abiertas (lo empacado ya está sumado arriba)
+    c.execute("""SELECT o.id, m.nombre, o.cantidad, o.stock_sumado, o.nota FROM ordenes o JOIN maquinas m ON m.id = o.maquina_id
+                 WHERE o.para_stock AND o.estado <> 'CERRADA' ORDER BY o.id""")
+    en_camino = [{"id": r[0], "nombre": r[1], "cantidad": r[2] or 0, "listas": r[3] or 0, "nota": r[4] or ""} for r in c.fetchall()]
     conn.close()
     grupos = [(cat, [i for i in items if i["categoria"] == cat]) for cat in CATEGORIAS]
     grupos += [(cat, [i for i in items if i["categoria"] == cat]) for cat in sorted({i["categoria"] for i in items} - set(CATEGORIAS))]
@@ -158,6 +162,7 @@ def ver_terminados(request: Request):
         "request": request, "grupos": [g for g in grupos if g[1]], "total": sum(i["cantidad"] for i in items), "hay": bool(items),
         "total_casi": sum(i["casi"] for i in items),
         "historial": historial, "puede_editar": rol in ROLES_EDITAR, "rol": rol, "categorias": CATEGORIAS,
+        "en_camino": en_camino, "produccion": rol in ROLES_EDITAR, "vista": "terminados",
         "motivos_entra": MOTIVOS_ENTRA, "motivos_sale": MOTIVOS_SALE, "sugerencias": sugerencias, "pestana": "terminados"})
 
 
