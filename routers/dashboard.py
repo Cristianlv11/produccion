@@ -191,6 +191,15 @@ def _resumen_ordenes(c, estado_abierta=True, orden_id=None):
     pedidos = resumen_pedidos(c)
     from routers.ventas import prioridad_ordenes
     prioridades = prioridad_ordenes(c)
+    # Cambios de cantidad que pidió ventas y esperan que producción los acepte
+    try:
+        c.execute("""SELECT l.orden_id, l.cantidad, l.cambio_cantidad, l.cambio_motivo, l.cambio_por FROM ventas_lineas l
+                     WHERE l.cambio_cantidad IS NOT NULL AND l.orden_id IS NOT NULL""")
+        cambios = {r[0]: {"antes": r[1], "nueva": r[2], "motivo": r[3] or "", "por": r[4] or "ventas"} for r in c.fetchall()}
+    except Exception as e:  # noqa: BLE001
+        print("Cambios de cantidad:", e)
+        c.connection.rollback()
+        cambios = {}
     c.execute("SELECT DISTINCT l.maquina_id FROM recetas_lineas l")
     con_receta = {r[0] for r in c.fetchall()}
     ordenes = []
@@ -201,7 +210,7 @@ def _resumen_ordenes(c, estado_abierta=True, orden_id=None):
             "cerrado_en": cerrado.strftime("%d/%m/%Y %I:%M %p").lower() if hasattr(cerrado, "strftime") else (cerrado or ""),
             "nota": o[5] or "", "para_stock": bool(o[6]), "stock_sumado": o[7] or 0,
             "porcentaje": round(float(o[8]) / float(o[9]) * 100, 1) if o[9] else 0,
-            "pedido": pedidos.get(o[0]), "prioridad": prioridades.get(o[0]), "con_receta": o[10] in con_receta,
+            "pedido": pedidos.get(o[0]), "prioridad": prioridades.get(o[0]), "con_receta": o[10] in con_receta, "cambio": cambios.get(o[0]),
         })
     rango = {"alta": 0, "media": 1, "baja": 2}
     if estado_abierta:
@@ -318,6 +327,25 @@ def _cerrar_orden(c, orden_id):
     # Si era para stock, lo que faltaba pasa a Terminados en planta
     from routers.terminados import sincronizar_stock
     sincronizar_stock(c, orden_id)
+
+
+@router.post("/panel/orden/{orden_id}/cantidad")
+async def cambio_cantidad_orden(orden_id: int, request: Request):
+    """Producción acepta o rechaza el cambio de cantidad que pidió ventas para esta orden."""
+    if not require_admin(request):
+        return JSONResponse({"detail": "No autorizado"}, status_code=403)
+    d = await request.json()
+    from routers.ventas import resolver_cambio_cantidad
+    conn = db()
+    c = conn.cursor()
+    try:
+        r = resolver_cambio_cantidad(c, orden_id, bool(d.get("aceptar")), request.session.get("username"))
+        if r is None:
+            return JSONResponse({"detail": "Esta orden no tiene un cambio pendiente"}, status_code=400)
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True, **r}
 
 
 @router.post("/panel/orden/{orden_id}/cerrar")

@@ -55,11 +55,25 @@
         {% elif l.produccion == 'produccion' %}<span class="chip azul">En producción · orden {{ l.orden_id }} · {{ l.porcentaje|round|int }} %</span>
         {% elif l.produccion == 'lista' %}<span class="chip verde">✓ Lista · orden {{ l.orden_id }}</span>
         {% else %}<span class="chip gris">No pasa por producción</span>{% endif %}
+        {% if l.orden_id and not q.despachada %}{% if l.cambio_cantidad %}<span class="chip ambar" style="white-space:normal; max-width:100%">⏳ Pidió cambiar a {{ l.cambio_cantidad }}: falta que Paula lo acepte
+          <button type="button" class="enlace-cancelar" data-cancelar="{{ l.id }}" style="background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0 0 0 4px">cancelar</button></span>
+        {% else %}<button type="button" class="inv-btn suave" style="min-height:34px; padding:4px 10px" data-cantidad="{{ l.id }}" data-actual="{{ l.cantidad }}" data-desc="{{ l.descripcion[:60] }}">✏️ Cambiar cantidad</button>{% endif %}{% endif %}
       {% endif %}</span>
       <b>{{ pesos2(l.valor) }}</b>
     </div>
     {% endfor %}
     <div class="fila" style="grid-template-columns: 1fr auto"><b>Total</b><b style="font-size:1.3rem">{{ pesos2(q.totales.total) }}</b></div>
+  </div>
+  <div class="tabla" id="panelCantidad" hidden style="padding:14px; margin-top:12px; border-color:#fcd34d">
+    <h2 style="margin:0 0 4px; font-size:1.1rem">✏️ Cambiar cantidad · <span id="pcDesc"></span></h2>
+    <p class="inv-sub" style="margin:0 0 10px">Ya está en producción, así que el cambio le llega a Paula para que lo acepte. Cuando lo acepte, cambian este pedido y la orden.</p>
+    <div class="rejilla">
+      <label class="campo">Cantidad nueva<input id="pcCantidad" type="number" min="1" max="999" inputmode="numeric"></label>
+      <label class="campo" style="grid-column: span 2">¿Por qué? (opcional)<input id="pcMotivo" placeholder="Ej.: el cliente pidió una más; se fueron dos"></label>
+    </div>
+    <div class="barra-acc" style="justify-content:flex-end; margin:8px 0 0"><span class="error" id="pcError"></span>
+      <button class="inv-btn suave" type="button" id="pcCancelar">Cancelar</button>
+      <button class="inv-btn primario" type="button" id="pcEnviar">Enviar a producción</button></div>
   </div>
   {% if q.venta_nota %}<p class="inv-sub">📝 {{ q.venta_nota }}</p>{% endif %}
   <div class="barra-acc" style="margin:8px 0 0; align-items:flex-end">
@@ -95,7 +109,7 @@
   {% endif %}
   {% if (q.estado == 'venta' and not q.despachada) or q.estado == 'perdida' %}
   <div class="v-pie" style="position:static; background:none">
-    {% if q.estado == 'venta' and not q.despachada %}{% if q.lineas|selectattr('orden_id')|list %}<small style="color:var(--inv-gris); margin-right:auto">Ya está en producción: para corregirlo hable con Paula.</small>
+    {% if q.estado == 'venta' and not q.despachada %}{% if q.lineas|selectattr('orden_id')|list %}<small style="color:var(--inv-gris); margin-right:auto">Ya está en producción: la cantidad se cambia con ✏️ en la línea; lo demás, hable con Paula.</small>
     {% else %}<a class="inv-btn suave" href="/ventas/cotizacion/{{ q.id }}/corregir">✏️ Corregir {{ 'pedido' if pedido else 'venta' }}</a>{% endif %}{% endif %}
     {% if q.estado == 'venta' and not q.despachada %}<button class="inv-btn primario" id="btnDespachada">{{ '✓ El cliente ya la recogió' if q.despacho_espera == recogida else '🚚 Marcar como despachada' }}</button>{% endif %}
     {% if q.estado == 'perdida' %}<button class="inv-btn suave" id="btnReabrir">↺ Volver a abrir</button>{% endif %}
@@ -221,6 +235,23 @@
   if (desp) desp.onclick = async () => {
     if (!await preguntar(desp.textContent.includes('recogió') ? '¿El cliente ya la recogió?' : '¿Ya salió el despacho de esta venta?', 'Sí, marcar', 'No')) return;
     const r = await post('despachada'); if (r.ok) { avisarDespues('✓ Venta marcada como despachada'); location.reload(); } else avisar(r.error); };
+  // Cambio de cantidad de una línea que ya está en producción: se le pide a producción
+  let pcLinea = null;
+  document.querySelectorAll('[data-cantidad]').forEach(b => b.onclick = () => {
+    pcLinea = b.dataset.cantidad; $('pcDesc').textContent = b.dataset.desc + ' (hoy ' + b.dataset.actual + ')';
+    $('pcCantidad').value = ''; $('pcMotivo').value = ''; $('pcError').textContent = '';
+    $('panelCantidad').hidden = false; $('panelCantidad').scrollIntoView({ block: 'center' }); $('pcCantidad').focus();
+  });
+  if ($('pcCancelar')) $('pcCancelar').onclick = () => { $('panelCantidad').hidden = true; };
+  if ($('pcEnviar')) $('pcEnviar').onclick = async () => {
+    $('pcEnviar').disabled = true;
+    const r = await post('pedir_cantidad', { linea_id: pcLinea, cantidad: $('pcCantidad').value, motivo: $('pcMotivo').value });
+    $('pcEnviar').disabled = false;
+    if (r.ok) { avisarDespues('✓ Enviado a producción: le llega a Paula para que lo acepte'); location.reload(); } else $('pcError').textContent = r.error;
+  };
+  document.querySelectorAll('[data-cancelar]').forEach(b => b.onclick = async () => {
+    const r = await post('cancelar_cantidad', { linea_id: b.dataset.cancelar }); if (r.ok) location.reload(); else avisar(r.error);
+  });
   const reab = $('btnReabrir');
   if (reab) reab.onclick = async () => { const r = await post('reabrir'); if (r.ok) location.reload(); else avisar(r.error); };
   const bDesp = $('btnDespacho');

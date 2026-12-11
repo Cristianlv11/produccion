@@ -152,6 +152,10 @@ def asegurar_schema_ventas(cursor):
             posicion INTEGER DEFAULT 0
         )""")
     cursor.execute("ALTER TABLE ventas_lineas ADD COLUMN IF NOT EXISTS armada BOOLEAN DEFAULT FALSE")
+    # Cambio de cantidad pedido por ventas cuando la línea ya está en producción: lo acepta o rechaza producción
+    cursor.execute("ALTER TABLE ventas_lineas ADD COLUMN IF NOT EXISTS cambio_cantidad INTEGER")
+    cursor.execute("ALTER TABLE ventas_lineas ADD COLUMN IF NOT EXISTS cambio_motivo TEXT")
+    cursor.execute("ALTER TABLE ventas_lineas ADD COLUMN IF NOT EXISTS cambio_por TEXT")
     # Remisiones de mercancía (formato de Lina): se imprimen dos copias, una la firma el conductor y otra quien despacha
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS ventas_remisiones(
@@ -256,7 +260,7 @@ def _estado_lineas(c, cot_id):
     """Líneas con el estado de producción de su orden."""
     c.execute("""SELECT l.id, l.producto_id, l.descripcion, l.cantidad, l.valor_unitario, l.iva, l.orden_id,
                         o.estado, o.porcentaje, p.maquina_id, m.nombre, p.referencia,
-                        COALESCE(p.armado_opcional, FALSE), COALESCE(l.armada, FALSE)
+                        COALESCE(p.armado_opcional, FALSE), COALESCE(l.armada, FALSE), l.cambio_cantidad, l.cambio_motivo
                  FROM ventas_lineas l LEFT JOIN ventas_productos p ON p.id = l.producto_id
                  LEFT JOIN maquinas m ON m.id = p.maquina_id LEFT JOIN ordenes o ON o.id = l.orden_id
                  WHERE l.cotizacion_id = %s ORDER BY l.posicion, l.id""", (cot_id,))
@@ -273,7 +277,7 @@ def _estado_lineas(c, cot_id):
                        "iva": r[5], "orden_id": r[6], "orden_estado": r[7], "porcentaje": r[8] or 0, "maquina_id": r[9],
                        "maquina": r[10] or "", "referencia": r[11] or "", "produccion": prod,
                        "valor": Decimal(r[3]) * Decimal(r[4]),
-                       "armado_opcional": r[12], "armada": r[13]})
+                       "armado_opcional": r[12], "armada": r[13], "cambio_cantidad": r[14], "cambio_motivo": r[15] or ""})
     return salida
 
 
@@ -429,6 +433,7 @@ def ver_ventas(request: Request, ver: str = ""):
 
 # Al corregir un pedido o venta ya confirmado vuelve a borrador; queda en el historial con el motivo
 CORRECCION = "Corrección"
+CAMBIO_CANTIDAD = "Cambio de cantidad"
 # El cliente pasa a recoger a la planta y no ha dicho cuándo: lista en producción, pendiente de recogida
 RECOGIDA = "Recoge el cliente en planta (sin fecha)"
 ESPERAS_DESPACHO = ["Confirmación del cliente", RECOGIDA, "Abono o pago del cliente", "Transporte (carro)", "Producción",
@@ -660,6 +665,36 @@ async def cambiar_estado(request: Request, cot_id: int):
         c.execute("UPDATE ventas_cotizaciones SET estado='abierta' WHERE id=%s", (cot_id,))
         c.execute("INSERT INTO ventas_despacho_log (cotizacion_id, espera, nota, usuario) VALUES (%s,%s,%s,%s)",
                   (cot_id, CORRECCION, motivo, request.session.get("username")))
+    elif accion == "pedir_cantidad" and q["estado"] == "venta" and not q["despachada"]:
+        # La línea ya está en producción: no se cambia directo, se le pide a producción y ella lo acepta
+        linea = next((l for l in q["lineas"] if str(l["id"]) == str(d.get("linea_id"))), None)
+        try:
+            cantidad = int(d.get("cantidad"))
+        except (TypeError, ValueError):
+            cantidad = 0
+        motivo = (d.get("motivo") or "").strip()[:300]
+        if not linea or not linea["orden_id"]:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Esa línea no está en producción: corrija el pedido normalmente")
+        if cantidad < 1 or cantidad > 999:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Escriba la cantidad nueva")
+        if cantidad == linea["cantidad"]:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Es la misma cantidad que ya tiene")
+        usuario = request.session.get("username")
+        c.execute("UPDATE ventas_lineas SET cambio_cantidad=%s, cambio_motivo=%s, cambio_por=%s WHERE id=%s",
+                  (cantidad, motivo or None, usuario, linea["id"]))
+        c.execute("INSERT INTO ventas_despacho_log (cotizacion_id, espera, nota, usuario) VALUES (%s,%s,%s,%s)",
+                  (cot_id, CAMBIO_CANTIDAD, f"Pide cambiar {linea['descripcion'][:60]} de {linea['cantidad']} a {cantidad}"
+                   + (f" · {motivo}" if motivo else ""), usuario))
+        cliente = q["cliente"]["nombre"] if q["cliente"] else ""
+        _aviso_aparte(c, ["jefe_produccion"], f"✏️ *Cambio de cantidad* · {'pedido' if q['tipo'] == 'pedido' else 'venta'} {q['numero']} · {cliente}\n"
+                     f"{linea['descripcion'][:60]}: de {linea['cantidad']} a {cantidad}" + (f" ({motivo})" if motivo else "")
+                     + f"\nOrden {linea['orden_id']}: acéptelo o recházelo en {URL_APP}/panel/orden/{linea['orden_id']}", excepto=usuario)
+    elif accion == "cancelar_cantidad" and q["estado"] == "venta":
+        c.execute("UPDATE ventas_lineas SET cambio_cantidad=NULL, cambio_motivo=NULL, cambio_por=NULL WHERE cotizacion_id=%s AND id=%s",
+                  (cot_id, d.get("linea_id")))
     elif accion == "solicitado":
         # Se puede anotar o corregir en cualquier momento (p. ej. quién pide la factura después de la venta)
         c.execute("UPDATE ventas_cotizaciones SET solicitado_por=%s WHERE id=%s",
@@ -898,6 +933,46 @@ def crear_orden_de_venta(request: Request, linea_id: int):
     conn.commit()
     conn.close()
     return {"ok": True, "orden_id": orden_id}
+
+
+def _aviso_aparte(cursor, roles, mensaje, **kw):
+    """Aviso que nunca deshace lo guardado: si la consulta del aviso falla, solo se vuelve al punto de antes."""
+    cursor.execute("SAVEPOINT aviso_cambio")
+    avisar_roles(cursor, roles, mensaje, **kw)
+    try:
+        cursor.execute("RELEASE SAVEPOINT aviso_cambio")
+    except Exception:  # noqa: BLE001 — la transacción quedó abortada por el aviso: se vuelve al savepoint
+        cursor.execute("ROLLBACK TO SAVEPOINT aviso_cambio")
+
+
+def resolver_cambio_cantidad(cursor, orden_id: int, aceptar: bool, usuario: str):
+    """Producción acepta o rechaza el cambio de cantidad que pidió ventas. Al aceptar cambian la venta y la orden:
+    las actividades pasan al total nuevo; si la orden ya estaba cerrada sigue cerrada (lo nuevo ya está hecho)."""
+    asegurar_schema_ventas(cursor)
+    cursor.execute("""SELECT l.id, l.cotizacion_id, l.cantidad, l.cambio_cantidad, l.cambio_por, l.descripcion, o.estado, q.numero
+                      FROM ventas_lineas l JOIN ordenes o ON o.id = l.orden_id JOIN ventas_cotizaciones q ON q.id = l.cotizacion_id
+                      WHERE l.orden_id = %s AND l.cambio_cantidad IS NOT NULL""", (orden_id,))
+    f = cursor.fetchone()
+    if not f:
+        return None
+    linea_id, cot_id, antes, nueva, quien, descripcion, estado, numero = f
+    cursor.execute("UPDATE ventas_lineas SET cambio_cantidad=NULL, cambio_motivo=NULL, cambio_por=NULL WHERE id=%s", (linea_id,))
+    if aceptar:
+        cursor.execute("UPDATE ventas_lineas SET cantidad=%s WHERE id=%s", (nueva, linea_id))
+        cursor.execute("UPDATE ordenes SET cantidad=%s WHERE id=%s", (nueva, orden_id))
+        if estado == "CERRADA":
+            cursor.execute("UPDATE orden_actividades SET cantidad_total=%s, cantidad_realizada=%s WHERE orden_id=%s", (nueva, nueva, orden_id))
+        else:
+            cursor.execute("""UPDATE orden_actividades SET cantidad_total=%s, cantidad_realizada=LEAST(cantidad_realizada, %s)
+                              WHERE orden_id=%s""", (nueva, nueva, orden_id))
+            from database import recalcular_porcentaje_orden
+            recalcular_porcentaje_orden(cursor, orden_id)
+    nota = f"{descripcion[:60]}: de {antes} a {nueva} · {'aceptado' if aceptar else 'rechazado'} por producción"
+    cursor.execute("INSERT INTO ventas_despacho_log (cotizacion_id, espera, nota, usuario) VALUES (%s,%s,%s,%s)",
+                   (cot_id, CAMBIO_CANTIDAD, nota, usuario))
+    _aviso_aparte(cursor, [], f"{'✅' if aceptar else '✖️'} *Cambio de cantidad {'aceptado' if aceptar else 'rechazado'}* · venta {numero}\n{nota}\n"
+                 f"{URL_APP}/ventas/cotizacion/{cot_id}", usuarios=[quien] if quien else [], excepto=usuario)
+    return {"antes": antes, "nueva": nueva}
 
 
 def avisar_orden_cerrada(cursor, orden_id: int):

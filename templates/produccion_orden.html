@@ -11,6 +11,18 @@
   </div>
   {% include "_produccion_abajo.html" %}
 
+  {% if o.cambio %}
+  <div class="v-paso" id="cambioCantidad" style="background:#fef3c7; border-color:#fcd34d">
+    <h2 style="margin:0 0 4px; font-size:1.1rem">✏️ Ventas pide cambiar la cantidad</h2>
+    <p style="margin:0 0 10px">De <b>{{ o.cambio.antes }}</b> a <b>{{ o.cambio.nueva }}</b> und{% if o.cambio.motivo %} · «{{ o.cambio.motivo }}»{% endif %} <small style="color:var(--inv-gris)">({{ o.cambio.por }})</small></p>
+    <p class="inv-sub" style="margin:0 0 10px">Si lo acepta, cambian la venta y la orden: {% if o.estado == 'CERRADA' %}la orden sigue cerrada con {{ o.cambio.nueva }} und hechas{% else %}cada actividad queda sobre {{ o.cambio.nueva }} und, con lo ya registrado{% endif %}.</p>
+    <div style="display:flex; gap:10px; flex-wrap:wrap">
+      <button type="button" class="inv-btn primario" onclick="resolverCambio(true, this)">✓ Aceptar {{ o.cambio.nueva }} und</button>
+      <button type="button" class="inv-btn suave" onclick="resolverCambio(false, this)">Rechazar</button>
+    </div>
+  </div>
+  {% endif %}
+
   {% if request.query_params.get("creada") %}<div class="c-aviso ok">✓ Orden creada. Ya aparece en la app para registrar.</div>{% endif %}
 
   <div class="v-paso">
@@ -106,5 +118,13 @@ document.getElementById('formEliminar')?.addEventListener('submit', async (e) =>
     e.target.dataset.ok = '1'; e.target.submit();
   }
 });
+async function resolverCambio(aceptar, btn) {
+  if (!aceptar && !await preguntar('¿Rechazar el cambio de cantidad? Ventas recibe el aviso.', 'Sí, rechazar', 'No')) return;
+  btn.disabled = true;
+  const r = await fetch('/panel/orden/{{ o.id }}/cantidad', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({aceptar})});
+  const d = await r.json().catch(() => ({}));
+  if (r.ok) { avisarDespues(aceptar ? '✓ Cantidad cambiada a ' + d.nueva + ' und' : 'Cambio rechazado'); location.reload(); }
+  else { btn.disabled = false; avisar(d.detail || 'No se pudo guardar'); }
+}
 </script>
 {% endblock %}

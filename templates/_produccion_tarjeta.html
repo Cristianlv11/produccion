@@ -8,9 +8,10 @@
     {% if o.pedido %}<small>Materiales {{ 'entregados ✓' if o.pedido.completas >= o.pedido.lineas else o.pedido.completas ~ '/' ~ o.pedido.lineas }}</small>
     {% elif o.con_receta %}<small style="color:var(--inv-ambar)">Sin pedir materiales</small>{% endif %}</div>
   {% endif %}
-  {% if o.prioridad or o.para_stock %}
+  {% if o.prioridad or o.para_stock or o.cambio %}
   <div class="p-chips">
     {% if o.prioridad %}<span class="chip {{ {'alta':'rojo','media':'ambar','baja':'gris'}[o.prioridad] }}">Venta · {{ PRIORIDADES[o.prioridad] }}</span>{% endif %}
+    {% if o.cambio %}<span class="chip ambar">✏️ Ventas pide {{ o.cambio.nueva }} und</span>{% endif %}
     {% if o.para_stock %}<span class="chip azul">📦 Para stock{% if o.stock_sumado %} · {{ o.stock_sumado }} en Terminados{% endif %}</span>{% endif %}
   </div>
   {% endif %}
